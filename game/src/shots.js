@@ -241,10 +241,10 @@ export function stageShot(game, name) {
       crystal.mesh.position.set(crystal.x, crystal.y, crystal.z);
     }
 
-    // Wide three-quarter from below the archipelago: the hanging isle and its upside-down walker
-    // ride the top of the frame, the home settlement and its market sit under the rim, and the blue
-    // and red keeps flank them, with the far islets holding the gaps.
-    frameAt(game, [-32, 34, 76], [-2, 46, 4], 82);
+    // Camera below and outside the isle's rim, so the whole hanging island reads as one floating
+    // object: grassy underside, ragged rim, rocky body, sky all around, and a distant islet for scale.
+    // Close enough that the walker on the spur stands out, wide enough to hold the whole isle.
+    frameAt(game, [px + 3.5, face - 3, rim + 10], [px, face + 1, rim - 4], 62);
     advance(game, 0.0);
     game.bursts.spawn(px + 5, near - 1.4, pz - 3, 0x8b96a6, -1, 10);
     advance(game, 0.2);
@@ -256,38 +256,69 @@ export function stageShot(game, name) {
     return;
   }
 
-  // hunt: the crystal hunt at dusk — a wide three-quarter over the village, lanterns lit, the
-  // explorer reaching for a crystal on a near rock with the settlement and keeps behind.
+  // hunt: the crystal hunt at dusk — a high three-quarter over the village, lanterns lit,
+  // the explorer reaching for a crystal with two more adrift above.
   toPlay(game);
   game.viewMode = 'third';
 
-  const rx = -32;
-  const ry = 28;
-  const rz = 50;
-  const top = vistaRock(game, rx, ry, rz, 4, 3);
-  const px = rx + 0.5;
-  const pz = rz + 0.5;
-  const yaw = Math.atan2(2 - px, -10 - pz);
-  game.player.placeAt(px, top, pz);
+  // The crystal nearest the market square: pool, trees and stalls all fall inside the frame.
+  let crystal = game.meta.crystals[0];
+  let best = Infinity;
+  for (const c of game.meta.crystals) {
+    if (c.y < my || c.y > my + 6) continue;
+    const d = (c.x - 10) ** 2 + (c.z - 2) ** 2;
+    if (d < best) {
+      best = d;
+      crystal = c;
+    }
+  }
+  const cx = Math.floor(crystal.x);
+  const cz = Math.floor(crystal.z);
+  const ground = surfaceAt(game, cx, cz, crystal.y + 1);
+  const gy = ground ?? my;
+
+  // The explorer stands below the prize, arm up toward it.
+  const px = cx + 1.5;
+  const pz = cz - 2.6;
+  const ex = cx - 0.2;
+  const ez = cz + 0.6;
+  const yaw = Math.atan2(ex - px, ez - pz);
+  game.player.placeAt(px, gy + 1, pz);
   game.player.yaw = yaw;
-  game.player.pitch = 0.06;
+  game.player.pitch = 0.12;
   game.player.gravityDir = 1;
 
-  // Lanterns on the rock and the reached-for crystal floating just in front of the hand; two more
-  // hang above the roofs, so the hunt reads across the whole frame.
-  build(game, rx + 3, top, rz - 1, BLOCK.lantern, 1);
-  build(game, rx - 3, top, rz - 1, BLOCK.torch, 1);
-  build(game, rx + 2, top, rz + 2, BLOCK.sand, 1);
+  // Lantern road and a sand path curling from the plaza to the crystal.
+  const stand = (tx, tz, block = BLOCK.torch) => {
+    const ty = surfaceAt(game, tx, tz, gy + 4);
+    if (ty !== null) build(game, tx, ty + 1, tz, block, 1);
+  };
+  stand(cx + 2, cz + 4);
+  stand(cx - 4, cz + 3);
+  stand(cx + 4, cz - 1);
+  stand(cx - 2, cz - 2);
+  stand(cx, cz - 4);
+  for (let i = 0; i <= 6; i += 1) {
+    const sx = Math.round(px + (ex - px) * (i / 6));
+    const sz = Math.round(pz + (ez - pz) * (i / 6));
+    const sy = surfaceAt(game, sx, sz, gy + 3);
+    if (sy !== null) {
+      build(game, sx, sy, sz, BLOCK.sand, 1);
+      if (i === 2 || i === 5) stand(sx + 1, sz + 1);
+    }
+  }
+
+  // The reached-for crystal floats just in front of the hand; two more hang above the roofs.
   const reach = game.crystals[0];
   if (reach) {
-    reach.x = px + Math.sin(yaw) * 1.5;
-    reach.y = top + 1.7;
-    reach.z = pz + Math.cos(yaw) * 1.5;
+    reach.x = px + Math.sin(yaw) * 1.3;
+    reach.y = gy + 2.35;
+    reach.z = pz + Math.cos(yaw) * 1.3;
     reach.taken = false;
     reach.mesh.visible = true;
     reach.mesh.position.set(reach.x, reach.y, reach.z);
   }
-  const extra = [[1, 6, my + 9, 6], [2, -10, my + 12, -4]];
+  const extra = [[1, cx + 5, gy + 4.2, cz - 3], [2, cx - 6, gy + 5.4, cz + 3]];
   for (const [index, x, y, z] of extra) {
     const gem = game.crystals[index];
     if (!gem) continue;
@@ -299,11 +330,10 @@ export function stageShot(game, name) {
     gem.mesh.position.set(x, y, z);
   }
 
-  // Wide three-quarter from the south-west: keeps at the edges, market and villagers in the middle
-  // distance, the explorer and its crystal in the near left.
-  frameAt(game, [-28, 42, 76], [0, 30, -8], 74);
+  // High three-quarter from above the roofs: the whole isle reads, no flat satellite framing.
+  frameAt(game, [px + 6, gy + 8, pz + 7], [px - 3, gy + 1.5, pz - 5], 60);
   advance(game, 0.5);
-  game.bursts.spawn(reach ? reach.x : px, (reach ? reach.y : top + 2) - 0.2, reach ? reach.z : pz, 0x8ff2ff, 1, 9);
+  game.bursts.spawn(reach ? reach.x : ex, (reach ? reach.y : gy + 2) - 0.2, reach ? reach.z : ez, 0x8ff2ff, 1, 9);
   advance(game, 0.12);
 
   // Freeze the reach: both arms up toward the floating crystal for the final painted frame.
