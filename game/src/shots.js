@@ -73,6 +73,25 @@ function frameAt(game, position, target, fov = null) {
   };
 }
 
+// A small grassy boulder floating in the near foreground. Every wide frame puts the explorer on one
+// so the archipelagos behind can hold the whole settlement while a readable figure stands close to
+// the camera, clear of the HUD and the title panel.
+function vistaRock(game, cx, cy, cz, rx, rz) {
+  for (let dx = -rx; dx <= rx; dx += 1) {
+    for (let dz = -rz; dz <= rz; dz += 1) {
+      const d = (dx * dx) / (rx * rx) + (dz * dz) / (rz * rz);
+      if (d > 1.1) continue;
+      build(game, cx + dx, cy, cz + dz, BLOCK.meadow, 1);
+      build(game, cx + dx, cy - 1, cz + dz, BLOCK.loam, 1);
+      if (d < 0.82) build(game, cx + dx, cy - 2, cz + dz, BLOCK.stone, 1);
+      if (d < 0.45) build(game, cx + dx, cy - 3, cz + dz, BLOCK.stone, 1);
+    }
+  }
+  build(game, cx - rx + 1, cy + 1, cz, BLOCK.lantern, 1);
+  build(game, cx + rx - 1, cy + 1, cz + 1, BLOCK.torch, 1);
+  return cy + 1;
+}
+
 /** Set the game to the named scene, then let it settle into a real frame. */
 export function stageShot(game, name) {
   game.reset(game.seed);
@@ -82,13 +101,45 @@ export function stageShot(game, name) {
     game.mode = 'title';
     game.hud.setMode('title');
     game.hud.showOverlay('title');
-    const spot = game.meta.spawn;
-    game.player.placeAt(spot.x, spot.y, spot.z);
-    game.player.yaw = Math.PI * 0.72;
-    game.player.pitch = 0.04;
+
+    // A floating outlook rock low and left of the camera, the explorer on it facing the isles:
+    // blue keep far left, red keep far right, the settlement and its market low centre, the
+    // hanging isle and its satellites above. The figure sits under the title panel, never behind
+    // the keys box or the Enter button.
+    const rx = -12;
+    const ry = 47;
+    const rz = 70;
+    const top = vistaRock(game, rx, ry, rz, 4, 3);
+    build(game, rx + 3, top, rz - 2, BLOCK.wood, 1);
+    build(game, rx + 3, top + 1, rz - 2, BLOCK.wood, 1);
+    build(game, rx + 3, top + 2, rz - 2, BLOCK.leaf, 1);
+    build(game, rx + 2, top + 2, rz - 2, BLOCK.leaf, 1);
+    build(game, rx + 3, top + 2, rz - 1, BLOCK.leaf, 1);
+    build(game, rx - 2, top, rz - 2, BLOCK.planks, 1);
+    build(game, rx - 2, top + 1, rz - 2, BLOCK.planks, 1);
+    build(game, rx - 1, top + 1, rz - 2, BLOCK.planks, 1);
+
+    game.player.placeAt(rx + 0.5, top, rz + 0.5);
+    game.player.yaw = Math.PI * 0.955;
+    game.player.pitch = -0.02;
+    game.player.gravityDir = 1;
     game.viewMode = 'third';
-    frameAt(game, [30, 34, 86], [-4, 30, -4]);
-    advance(game, 1.6);
+
+    // Hang a crystal over the market so the title frame has its sky-glow in the middle distance.
+    const glow = game.crystals[game.crystals.length - 1];
+    if (glow) {
+      glow.x = 2;
+      glow.y = 28;
+      glow.z = 4;
+      glow.taken = false;
+      glow.mesh.visible = true;
+      glow.mesh.position.set(glow.x, glow.y, glow.z);
+    }
+
+    // High three-quarter from the south: wide enough that both keeps, the whole home isle and the
+    // hanging isle sit inside the frame with sky above for the title copy.
+    frameAt(game, [0, 58, 86], [-2, 56, -28], 80);
+    advance(game, 0.8);
     game.hud.els.banner.classList.remove('show');
     return;
   }
@@ -97,31 +148,45 @@ export function stageShot(game, name) {
     toPlay(game);
     game.viewMode = 'third';
 
-    // Stand in the market square, looking across the village toward the keeps.
-    game.player.placeAt(0.5, my + 1, 9.5);
-    game.player.yaw = Math.PI * 0.04;
-    game.player.pitch = -0.06;
+    // Stand on the north side of the market square facing south into it: low, over-the-shoulder,
+    // stalls and villagers ahead, the plaza and the island falling away behind them.
+    const px = 4;
+    const pz = 0;
+    const feet = 16;
+    game.player.placeAt(px, feet, pz);
+    game.player.yaw = 0;
+    game.player.pitch = -0.22;
     game.player.gravityDir = 1;
 
-    // A dug channel by the greenhouse and a staircase up to the watchtower.
-    for (let d = 0; d < 3; d += 1) {
-      dig(game, -3, my - d, 4);
-      dig(game, -2, my - d, 4);
-    }
-    for (let s = 0; s < 3; s += 1) {
-      build(game, 6 + s, my + 1 + s, 2 - s, BLOCK.planks, 1);
-      build(game, 7 + s, my + 1 + s, 2 - s, BLOCK.planks, 1);
-    }
-    build(game, 4, my + 1, 12, BLOCK.hay, 1);
-    build(game, 5, my + 1, 12, BLOCK.hay, 1);
-    build(game, 3, my + 1, 11, BLOCK.lantern, 1);
+    // The plank pad being laid at the villager road — the fresh block is right under the pick.
+    build(game, px - 1, feet, pz + 1, BLOCK.planks, 1);
+    build(game, px, feet, pz + 1, BLOCK.planks, 1);
+    build(game, px + 1, feet, pz + 1, BLOCK.planks, 1);
+    build(game, px, feet + 1, pz + 1, BLOCK.planks, 1);
+    build(game, px + 2, feet, pz + 1, BLOCK.hay, 1);
+    build(game, px - 2, feet, pz + 1, BLOCK.lantern, 1);
+    build(game, px + 2, feet + 1, pz + 3, BLOCK.torch, 1);
 
-    settleAll(game);
-    setHud(game, { crystals: 4, health: 86, score: 812, placed: 37, slot: 5 });
-    frameAt(game, [21, my + 10, 30], [-3, my + 3, -3]);
-    advance(game, 0.3);
-    game.bursts.spawn(-2.5, my + 1.6, 4.5, 0xb9a07a, 1, 9);
-    advance(game, 0.12);
+    setHud(game, { crystals: 4, health: 86, score: 842, placed: 41, slot: 5 });
+
+    // Eye-level camera, a step and a half back over the left shoulder, aimed into the market.
+    frameAt(game, [px - 2, feet + 0.9, pz - 4], [px + 1, feet + 1.6, pz + 16], 60);
+    advance(game, 0.35);
+    game.bursts.spawn(px + 0.1, feet + 1.4, pz + 1, 0xd8b78a, 1, 8);
+    advance(game, 0.1);
+
+    // Villagers walking the open square between the explorer and the stalls.
+    const crowd = game.critters?.group?.children ?? [];
+    const spots = [[6, px - 0.7, pz + 5.4, 2.9], [7, px + 3.4, pz + 7.2, 0.4], [12, px - 4.6, pz + 4.6, 2.2]];
+    for (const [index, x, z, turn] of spots) {
+      const walker = crowd[index];
+      if (!walker) continue;
+      walker.position.set(x, feet, z);
+      walker.rotation.y = turn;
+    }
+    // The near arm is still held out from the place that just landed.
+    const arms = game.avatar.userData.arms;
+    if (arms) arms[1].rotation.x = -1.35;
     return;
   }
 
@@ -176,10 +241,10 @@ export function stageShot(game, name) {
       crystal.mesh.position.set(crystal.x, crystal.y, crystal.z);
     }
 
-    // Camera below and outside the isle's rim, so the whole hanging island reads as one floating
-    // object: grassy underside, ragged rim, rocky body, sky all around, and a distant islet for scale.
-    // Close enough that the walker on the spur stands out, wide enough to hold the whole isle.
-    frameAt(game, [px + 6, face - 12, rim + 18], [px - 1, face + 4, rim - 15], 55);
+    // Wide three-quarter from below the archipelago: the hanging isle and its upside-down walker
+    // ride the top of the frame, the home settlement and its market sit under the rim, and the blue
+    // and red keeps flank them, with the far islets holding the gaps.
+    frameAt(game, [-32, 34, 76], [-2, 46, 4], 82);
     advance(game, 0.0);
     game.bursts.spawn(px + 5, near - 1.4, pz - 3, 0x8b96a6, -1, 10);
     advance(game, 0.2);
@@ -191,52 +256,61 @@ export function stageShot(game, name) {
     return;
   }
 
-  // hunt: the crystal hunt at dusk in the village, lanterns lit, two crystals left to go.
+  // hunt: the crystal hunt at dusk — a wide three-quarter over the village, lanterns lit, the
+  // explorer reaching for a crystal on a near rock with the settlement and keeps behind.
   toPlay(game);
   game.viewMode = 'third';
 
-  const crystal = game.meta.crystals.find((c) => c.y > my && Math.abs(c.x) < 24 && Math.abs(c.z) < 20)
-    ?? game.meta.crystals[0];
-  const cx = Math.floor(crystal.x);
-  const cz = Math.floor(crystal.z);
-  const ground = surfaceAt(game, cx, cz, crystal.y + 1);
-  if (ground !== null) {
-    game.player.placeAt(cx - 2.5, ground + 1, cz + 5.5);
-    game.player.yaw = Math.PI * 0.04;
-    game.player.pitch = 0.03;
-    game.player.gravityDir = 1;
+  const rx = -32;
+  const ry = 28;
+  const rz = 50;
+  const top = vistaRock(game, rx, ry, rz, 4, 3);
+  const px = rx + 0.5;
+  const pz = rz + 0.5;
+  const yaw = Math.atan2(2 - px, -10 - pz);
+  game.player.placeAt(px, top, pz);
+  game.player.yaw = yaw;
+  game.player.pitch = 0.06;
+  game.player.gravityDir = 1;
 
-    const stand = (tx, tz) => {
-      const ty = surfaceAt(game, tx, tz, ground + 4);
-      if (ty !== null) build(game, tx, ty + 1, tz, BLOCK.torch, 1);
-    };
-    stand(cx + 3, cz + 2);
-    stand(cx - 3, cz + 2);
-    stand(cx + 5, cz + 5);
-    stand(cx - 5, cz + 5);
-    stand(cx + 1, cz - 2);
-
-    // Bring the last crystal onto the lantern road in front of the walker, plinth and all.
-    const gem = game.crystals.find((c) => c.y > my) ?? game.crystals[0];
-    if (gem) {
-      const gx = cx - 4;
-      const gz = cz + 3;
-      const gy = surfaceAt(game, gx, gz, ground + 3) ?? ground;
-      build(game, gx, gy, gz, BLOCK.crystalbase, 1);
-      gem.x = gx + 0.5;
-      gem.y = gy + 1.55;
-      gem.z = gz + 0.5;
-      gem.taken = false;
-      gem.mesh.visible = true;
-      gem.mesh.position.set(gem.x, gem.y, gem.z);
-    }
+  // Lanterns on the rock and the reached-for crystal floating just in front of the hand; two more
+  // hang above the roofs, so the hunt reads across the whole frame.
+  build(game, rx + 3, top, rz - 1, BLOCK.lantern, 1);
+  build(game, rx - 3, top, rz - 1, BLOCK.torch, 1);
+  build(game, rx + 2, top, rz + 2, BLOCK.sand, 1);
+  const reach = game.crystals[0];
+  if (reach) {
+    reach.x = px + Math.sin(yaw) * 1.5;
+    reach.y = top + 1.7;
+    reach.z = pz + Math.cos(yaw) * 1.5;
+    reach.taken = false;
+    reach.mesh.visible = true;
+    reach.mesh.position.set(reach.x, reach.y, reach.z);
+  }
+  const extra = [[1, 6, my + 9, 6], [2, -10, my + 12, -4]];
+  for (const [index, x, y, z] of extra) {
+    const gem = game.crystals[index];
+    if (!gem) continue;
+    gem.x = x;
+    gem.y = y;
+    gem.z = z;
+    gem.taken = false;
+    gem.mesh.visible = true;
+    gem.mesh.position.set(x, y, z);
   }
 
-  frameAt(
-    game,
-    [cx + 16, (ground ?? my) + 9, cz + 9],
-    [cx - 9, (ground ?? my) + 3, cz - 4],
-  );
-  advance(game, 0.7);
+  // Wide three-quarter from the south-west: keeps at the edges, market and villagers in the middle
+  // distance, the explorer and its crystal in the near left.
+  frameAt(game, [-28, 42, 76], [0, 30, -8], 74);
+  advance(game, 0.5);
+  game.bursts.spawn(reach ? reach.x : px, (reach ? reach.y : top + 2) - 0.2, reach ? reach.z : pz, 0x8ff2ff, 1, 9);
+  advance(game, 0.12);
+
+  // Freeze the reach: both arms up toward the floating crystal for the final painted frame.
+  const arms = game.avatar.userData.arms;
+  if (arms) {
+    arms[0].rotation.x = -2.5;
+    arms[1].rotation.x = -2.2;
+  }
   setHud(game, { crystals: GOAL_CRYSTALS - 2, health: 71, score: 1510, placed: 74, slot: 6 });
 }
