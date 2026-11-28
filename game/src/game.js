@@ -447,7 +447,16 @@ export class Game {
     if (this.cameraOverride) {
       camera.position.copy(this.cameraOverride.position);
       camera.lookAt(this.cameraOverride.target);
+      const fov = this.cameraOverride.fov ?? VIEW.fov;
+      if (camera.fov !== fov) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
       return;
+    }
+    if (camera.fov !== VIEW.fov) {
+      camera.fov = VIEW.fov;
+      camera.updateProjectionMatrix();
     }
     const eye = this.player.eye();
     const look = this.player.look();

@@ -65,10 +65,11 @@ function toPlay(game) {
   game.hud.els.banner.classList.remove('show');
 }
 
-function frameAt(game, position, target) {
+function frameAt(game, position, target, fov = null) {
   game.cameraOverride = {
     position: new THREE.Vector3(...position),
     target: new THREE.Vector3(...target),
+    fov,
   };
 }
 
@@ -128,42 +129,57 @@ export function stageShot(game, name) {
     toPlay(game);
     game.viewMode = 'third';
 
-    // Stand directly under the hanging isle's rim, where a crystal hangs beside a fresh hole.
-    const px = -6;
-    const pz = 17;
-    const face = undersideAt(game, px, pz, 40, 110);
-    const near = undersideAt(game, px + 3, pz - 2, 40, 110) ?? face;
+    // Stand out on a broken ledge at the hanging isle's near rim, where a crystal hangs beside a
+    // fresh hole. Walk the rim outward first so the ledge always sits on the island's true edge.
+    const px = -4;
+    let rim = 18;
+    while (rim < 30 && undersideAt(game, px, rim + 1, 40, 110) !== null) rim += 1;
+    const pz = rim + 4;
+    const face = undersideAt(game, px, rim, 40, 110);
+    const near = undersideAt(game, px + 3, rim - 2, 40, 110) ?? face;
     if (face === null) return;
+
+    // A ragged spur of blocks jutting off the rim, so the walker has a ledge over open sky.
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dz = 1; dz <= 5; dz += 1) {
+        build(game, px + dx, face, rim + dz, dz > 2 ? BLOCK.loam : BLOCK.meadow, -1);
+      }
+    }
+    build(game, px - 1, face, rim + 6, BLOCK.meadow, -1);
+    build(game, px + 2, face - 1, rim + 4, BLOCK.stone, -1);
+    build(game, px - 2, face - 1, rim + 2, BLOCK.stone, -1);
+    build(game, px + 1, face - 1, rim + 6, BLOCK.lantern, -1);
 
     // Punch a hole in the underside; its blocks tumble UP out of it once gravity is flipped.
     for (let dx = 0; dx <= 1; dx += 1) {
-      for (let dz = 0; dz <= 1; dz += 1) dig(game, px + 4 + dx, near, pz - 4 + dz);
+      for (let dz = 0; dz <= 1; dz += 1) dig(game, px + 4 + dx, near, rim - 4 + dz);
     }
-    build(game, px + 5, near, pz - 3, BLOCK.planks, -1);
-    for (const [lx, lz] of [[px + 6, pz + 1], [px - 2, pz + 2], [px + 1, pz + 5]]) {
+    build(game, px + 5, near, rim - 3, BLOCK.planks, -1);
+    for (const [lx, lz] of [[px + 4, rim - 1], [px - 4, rim - 1], [px + 1, rim - 6]]) {
       build(game, lx, near - 1, lz, BLOCK.lantern, -1);
     }
 
     game.player.gravityDir = -1;
     game.player.placeAt(px + 0.5, face, pz + 0.5);
     game.player.onGround = true;
-    game.player.yaw = Math.PI * 0.62;
-    game.player.pitch = 0.24;
+    game.player.yaw = Math.PI * 0.06;
+    game.player.pitch = -0.18;
 
     // Hang a crystal right in front of the walker instead of hoping one is in frame.
     const crystal = game.crystals.find((c) => c.y < 52) ?? game.crystals[0];
     if (crystal) {
-      crystal.x = px + 2.6;
-      crystal.y = face - 2.4;
-      crystal.z = pz + 1.2;
+      crystal.x = px + 3;
+      crystal.y = face - 2.2;
+      crystal.z = rim + 1.5;
       crystal.taken = false;
       crystal.mesh.visible = true;
       crystal.mesh.position.set(crystal.x, crystal.y, crystal.z);
     }
 
-    // Camera under the isle's body, looking out toward its rim: the walker fills the frame, the
-    // grass lip and the open sky sit behind them, and the crystal floats alongside.
-    frameAt(game, [px + 3.4, face - 4.7, pz - 5.6], [px + 0.2, face - 1.55, pz + 0.6]);
+    // Camera below and outside the isle's rim, so the whole hanging island reads as one floating
+    // object: grassy underside, ragged rim, rocky body, sky all around, and a distant islet for scale.
+    // Close enough that the walker on the spur stands out, wide enough to hold the whole isle.
+    frameAt(game, [px + 6, face - 12, rim + 18], [px - 1, face + 4, rim - 15], 55);
     advance(game, 0.0);
     game.bursts.spawn(px + 5, near - 1.4, pz - 3, 0x8b96a6, -1, 10);
     advance(game, 0.2);
