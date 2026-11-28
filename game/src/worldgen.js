@@ -190,27 +190,44 @@ function tower(world, meta, x, y, z, capDir) {
   meta.torches.push({ x: x + 1, y: y + height + 1, z: z + 1, capDir });
 }
 
-/** A plank bridge between two islands, climbing or falling with the heights it joins. */
+/** A wide plank bridge between two islands, climbing or falling with the heights it joins. */
 function bridge(world, from, to, fromY, toY) {
   const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.z - from.z));
   if (steps < 1) return;
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  const len = Math.hypot(dx, dz) || 1;
+  // The span's own perpendicular, so the deck can be three blocks wide and railed on both edges.
+  const sideX = -dz / len;
+  const sideZ = dx / len;
   for (let i = 0; i <= steps; i += 1) {
     const t = i / steps;
-    const x = Math.round(from.x + (to.x - from.x) * t);
-    const z = Math.round(from.z + (to.z - from.z) * t);
+    const x = Math.round(from.x + dx * t);
+    const z = Math.round(from.z + dz * t);
     const y = Math.round(fromY + (toY - fromY) * t + Math.sin(t * Math.PI) * 1.6);
-    if (world.isAir(x, y, z)) world.set(x, y, z, BLOCK.planks, 1);
-    // Rail posts every few steps, alternating sides.
-    if (i % 5 === 0) {
-      const alongZ = Math.abs(to.z - from.z) > Math.abs(to.x - from.x);
-      const side = (i % 10 === 0) ? 1 : -1;
-      const rx = x + (alongZ ? side : 0);
-      const rz = z + (alongZ ? 0 : side);
-      if (world.isAir(rx, y + 1, rz)) world.set(rx, y + 1, rz, BLOCK.fence, 1);
-      // Lanterns along the handrail: the bridges glow across the gaps at dusk.
-      if (i % 10 === 0 && world.isAir(rx, y + 2, rz)) world.set(rx, y + 2, rz, BLOCK.lantern, 1);
+    for (let o = -1; o <= 1; o += 1) {
+      const bx = Math.round(x + sideX * o);
+      const bz = Math.round(z + sideZ * o);
+      if (world.isAir(bx, y, bz)) world.set(bx, y, bz, BLOCK.planks, 1);
+      // A second course above the deck so the walkway reads solid from across the gap.
+      if (i % 4 === 0 && world.isAir(bx, y - 1, bz)) world.set(bx, y - 1, bz, BLOCK.wood, 1);
     }
-    // A single brace under the span, not a ladder dangling into the sky.
+    // Wooden handrails down both edges: fence posts every third step, a plank rail between them.
+    for (const side of [-2, 2]) {
+      const rx = Math.round(x + sideX * side);
+      const rz = Math.round(z + sideZ * side);
+      if (i % 3 === 0) {
+        if (world.isAir(rx, y + 1, rz)) world.set(rx, y + 1, rz, BLOCK.fence, 1);
+        if (world.isAir(rx, y + 2, rz)) world.set(rx, y + 2, rz, BLOCK.fence, 1);
+      } else if (world.isAir(rx, y + 1, rz)) {
+        world.set(rx, y + 1, rz, BLOCK.wood, 1);
+      }
+      // Lanterns on the rail, alternating sides so each gap glows from one edge.
+      if (i % 9 === 0 && side === (i % 18 === 0 ? -2 : 2) && world.isAir(rx, y + 3, rz)) {
+        world.set(rx, y + 3, rz, BLOCK.lantern, 1);
+      }
+    }
+    // A brace under the span, not a ladder dangling into the sky.
     if (i % 8 === 0) {
       for (let k = 1; k <= 2; k += 1) {
         if (!world.isAir(x, y - k, z)) break;
