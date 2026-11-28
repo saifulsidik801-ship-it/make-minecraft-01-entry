@@ -1,115 +1,113 @@
-// All of the game's sound is synthesised here with WebAudio: no audio files, no network.
+// All sound is synthesised: no files, no fetches. Short noise bursts for stone and ash, low
+// triangle drones for the gate and the flip, and a small bell figure when a crystal is taken.
 
 export function createAudio() {
-  let ctx = null;
+  let context = null;
   let master = null;
   let noiseBuffer = null;
-  let muted = false;
+  let silent = false;
 
-  function ensure() {
-    if (!ctx) {
-      const Ctor = window.AudioContext || window.webkitAudioContext;
-      if (!Ctor) return null;
-      ctx = new Ctor();
-      master = ctx.createGain();
-      master.gain.value = 0.5;
-      master.connect(ctx.destination);
-      const length = Math.floor(ctx.sampleRate * 0.7);
-      noiseBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
-      const data = noiseBuffer.getChannelData(0);
-      for (let i = 0; i < length; i += 1) data[i] = Math.random() * 2 - 1;
+  function wake() {
+    if (context === null) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      context = new Ctx();
+      master = context.createGain();
+      master.gain.value = 0.46;
+      master.connect(context.destination);
+
+      const frames = Math.floor(context.sampleRate * 0.6);
+      noiseBuffer = context.createBuffer(1, frames, context.sampleRate);
+      const channel = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < frames; i += 1) channel[i] = Math.random() * 2 - 1;
     }
-    if (ctx.state === 'suspended') ctx.resume();
-    return ctx;
+    if (context.state === 'suspended') context.resume();
+    return context;
   }
 
-  function envelope(node, peak, attack, decay) {
-    const now = ctx.currentTime;
-    node.gain.cancelScheduledValues(now);
-    node.gain.setValueAtTime(0.0001, now);
-    node.gain.linearRampToValueAtTime(peak, now + attack);
-    node.gain.exponentialRampToValueAtTime(0.0001, now + attack + decay);
-  }
-
-  function tone({ freq = 440, dur = 0.2, type = 'sine', gain = 0.2, slide = 0, delay = 0 }) {
-    if (!ensure() || muted) return;
-    const osc = ctx.createOscillator();
-    const amp = ctx.createGain();
-    osc.type = type;
-    const now = ctx.currentTime + delay;
-    osc.frequency.setValueAtTime(freq, now);
-    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), now + dur);
-    amp.gain.setValueAtTime(0.0001, now);
-    amp.gain.linearRampToValueAtTime(gain, now + 0.012);
-    amp.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+  function beep({ hz = 440, length = 0.2, wave = 'sine', loud = 0.2, glide = 0, after = 0 }) {
+    if (!wake() || silent) return;
+    const t0 = context.currentTime + after;
+    const osc = context.createOscillator();
+    const amp = context.createGain();
+    osc.type = wave;
+    osc.frequency.setValueAtTime(hz, t0);
+    if (glide !== 0) osc.frequency.exponentialRampToValueAtTime(Math.max(28, hz + glide), t0 + length);
+    amp.gain.setValueAtTime(0.0001, t0);
+    amp.gain.linearRampToValueAtTime(loud, t0 + 0.014);
+    amp.gain.exponentialRampToValueAtTime(0.0001, t0 + length);
     osc.connect(amp).connect(master);
-    osc.start(now);
-    osc.stop(now + dur + 0.05);
+    osc.start(t0);
+    osc.stop(t0 + length + 0.06);
   }
 
-  function noise({ dur = 0.16, gain = 0.22, freq = 900, q = 1.1, type = 'bandpass', sweep = 0, delay = 0 }) {
-    if (!ensure() || muted) return;
-    const src = ctx.createBufferSource();
-    src.buffer = noiseBuffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = type;
-    filter.frequency.setValueAtTime(freq, ctx.currentTime + delay);
-    if (sweep) filter.frequency.exponentialRampToValueAtTime(Math.max(60, freq + sweep), ctx.currentTime + delay + dur);
+  function grit({ length = 0.16, loud = 0.22, hz = 900, q = 1.0, band = 'bandpass', drift = 0, after = 0 }) {
+    if (!wake() || silent) return;
+    const t0 = context.currentTime + after;
+    const source = context.createBufferSource();
+    source.buffer = noiseBuffer;
+    const filter = context.createBiquadFilter();
+    filter.type = band;
+    filter.frequency.setValueAtTime(hz, t0);
+    if (drift !== 0) filter.frequency.exponentialRampToValueAtTime(Math.max(60, hz + drift), t0 + length);
     filter.Q.value = q;
-    const amp = ctx.createGain();
-    envelope(amp, gain, 0.006, dur);
-    src.connect(filter).connect(amp).connect(master);
-    src.start(ctx.currentTime + delay);
-    src.stop(ctx.currentTime + delay + dur + 0.2);
+    const amp = context.createGain();
+    amp.gain.setValueAtTime(0.0001, t0);
+    amp.gain.linearRampToValueAtTime(loud, t0 + 0.007);
+    amp.gain.exponentialRampToValueAtTime(0.0001, t0 + length);
+    source.connect(filter).connect(amp).connect(master);
+    source.start(t0);
+    source.stop(t0 + length + 0.2);
   }
 
   return {
-    ensure,
-    toggleMute() {
-      muted = !muted;
-      return muted;
-    },
+    ensure: wake,
     get muted() {
-      return muted;
+      return silent;
+    },
+    toggleMute() {
+      silent = !silent;
+      return silent;
     },
     breakBlock() {
-      noise({ dur: 0.2, gain: 0.3, freq: 780, q: 0.8, sweep: -420 });
-      tone({ freq: 168, dur: 0.13, type: 'triangle', gain: 0.14, slide: -70 });
+      grit({ length: 0.18, loud: 0.28, hz: 740, q: 0.8, drift: -380 });
+      beep({ hz: 132, length: 0.11, wave: 'triangle', loud: 0.12, glide: -46 });
     },
     placeBlock() {
-      noise({ dur: 0.09, gain: 0.16, freq: 1500, q: 1.4, sweep: -700 });
-      tone({ freq: 232, dur: 0.11, type: 'sine', gain: 0.16, slide: 60 });
+      grit({ length: 0.08, loud: 0.15, hz: 1350, q: 1.3, drift: -620 });
+      beep({ hz: 196, length: 0.1, wave: 'sine', loud: 0.14, glide: 46 });
     },
     jump() {
-      tone({ freq: 330, dur: 0.14, type: 'triangle', gain: 0.1, slide: 190 });
+      beep({ hz: 246, length: 0.14, wave: 'triangle', loud: 0.09, glide: 168 });
     },
     flip() {
-      noise({ dur: 0.55, gain: 0.2, freq: 240, q: 0.7, type: 'lowpass', sweep: 900 });
-      tone({ freq: 520, dur: 0.5, type: 'sine', gain: 0.16, slide: -400 });
-      tone({ freq: 260, dur: 0.6, type: 'triangle', gain: 0.09, slide: 300, delay: 0.06 });
+      grit({ length: 0.6, loud: 0.2, hz: 200, q: 0.6, band: 'lowpass', drift: 880 });
+      beep({ hz: 392, length: 0.55, wave: 'sine', loud: 0.15, glide: -300 });
+      beep({ hz: 98, length: 0.7, wave: 'triangle', loud: 0.1, glide: 220, after: 0.05 });
     },
     collect() {
-      [880, 1174, 1568].forEach((freq, i) => tone({
-        freq, dur: 0.24, type: 'sine', gain: 0.13, delay: i * 0.075,
-      }));
-      noise({ dur: 0.35, gain: 0.08, freq: 3200, q: 2, delay: 0.02 });
+      for (const [i, hz] of [784, 1046, 1396].entries()) {
+        beep({ hz, length: 0.26, wave: 'sine', loud: 0.12, after: i * 0.08 });
+      }
+      grit({ length: 0.4, loud: 0.07, hz: 3000, q: 1.8, after: 0.02 });
     },
     hurt() {
-      tone({ freq: 132, dur: 0.3, type: 'sawtooth', gain: 0.16, slide: -60 });
-      noise({ dur: 0.2, gain: 0.14, freq: 420, q: 0.6 });
+      beep({ hz: 116, length: 0.3, wave: 'sawtooth', loud: 0.14, glide: -52 });
+      grit({ length: 0.22, loud: 0.13, hz: 400, q: 0.6 });
     },
     win() {
-      [523, 659, 784, 1046].forEach((freq, i) => tone({
-        freq, dur: 0.5, type: 'triangle', gain: 0.14, delay: i * 0.14,
-      }));
+      for (const [i, hz] of [523, 698, 880, 1046, 1396].entries()) {
+        beep({ hz, length: 0.55, wave: 'triangle', loud: 0.12, after: i * 0.13 });
+      }
+      grit({ length: 1.2, loud: 0.05, hz: 2200, q: 1.2, after: 0.3 });
     },
     lose() {
-      [392, 330, 262, 196].forEach((freq, i) => tone({
-        freq, dur: 0.45, type: 'sine', gain: 0.13, delay: i * 0.15,
-      }));
+      for (const [i, hz] of [330, 262, 208, 156].entries()) {
+        beep({ hz, length: 0.5, wave: 'sine', loud: 0.12, after: i * 0.16 });
+      }
     },
     deny() {
-      tone({ freq: 148, dur: 0.09, type: 'square', gain: 0.07 });
+      beep({ hz: 119, length: 0.09, wave: 'square', loud: 0.06 });
     },
   };
 }

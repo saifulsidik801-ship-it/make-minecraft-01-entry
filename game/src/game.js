@@ -1,111 +1,135 @@
-// The game itself: state machine, breaking and placing, the gravity flip, the sky-crystal hunt and
-// the archipelago's two ways to end. Rendering of the world lives in worldView, creatures elsewhere.
+// The run: mode, block edits, the gravity flip, the petal hunt and the two ways it ends. Drawing
+// belongs to worldView, the small life of the isle to creatures, the flat layer to hud.
 
 import * as THREE from '../vendor/three.module.min.js';
 import {
-  HOTBAR, START_STOCK, GOAL_CRYSTALS, VOID_Y, REACH, VIEW,
+  HOTBAR, START_STOCK, GOAL_PETALS, CLOUD_SEA_Y, VOID_Y, REACH, VIEW,
 } from './config.js';
-import { BLOCK, AIR, defOf, idOf, labelOf } from './blocks.js';
+import { AIR, defOf, idOf, labelOf } from './blocks.js';
 import { generateWorld } from './worldgen.js';
 import { WorldView } from './worldView.js';
-import { createBirds, createMites, createParticles, createBursts, createCritters } from './creatures.js';
-import { crystalGeometry } from './geometry.js';
+import { createPetals, createButterflies, createPollen, createBursts } from './creatures.js';
+import { petalGeometry, spireGeometry } from './geometry.js';
 import { Player } from './player.js';
 import { createRandom } from './random.js';
 
-const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0);
 
-function raycastVoxels(world, origin, direction, maxDistance) {
+/** March a ray through the grid and return the first cell it enters that is not air. */
+function castRay(world, origin, direction, limit) {
   let x = Math.floor(origin.x);
   let y = Math.floor(origin.y);
   let z = Math.floor(origin.z);
-  const stepX = direction.x > 0 ? 1 : -1;
-  const stepY = direction.y > 0 ? 1 : -1;
-  const stepZ = direction.z > 0 ? 1 : -1;
-  const deltaX = direction.x === 0 ? Infinity : Math.abs(1 / direction.x);
-  const deltaY = direction.y === 0 ? Infinity : Math.abs(1 / direction.y);
-  const deltaZ = direction.z === 0 ? Infinity : Math.abs(1 / direction.z);
-  let maxX = direction.x === 0 ? Infinity : (stepX > 0 ? x + 1 - origin.x : origin.x - x) * deltaX;
-  let maxY = direction.y === 0 ? Infinity : (stepY > 0 ? y + 1 - origin.y : origin.y - y) * deltaY;
-  let maxZ = direction.z === 0 ? Infinity : (stepZ > 0 ? z + 1 - origin.z : origin.z - z) * deltaZ;
-  let face = { nx: 0, ny: 0, nz: 0 };
-  let travelled = 0;
 
-  for (let step = 0; step < 256; step += 1) {
-    const id = world.get(x, y, z);
-    if (id !== AIR && id !== BLOCK.water) {
-      return { x, y, z, id, ...face };
-    }
-    if (maxX < maxY && maxX < maxZ) {
-      x += stepX;
-      travelled = maxX;
-      maxX += deltaX;
-      face = { nx: -stepX, ny: 0, nz: 0 };
-    } else if (maxY < maxZ) {
-      y += stepY;
-      travelled = maxY;
-      maxY += deltaY;
-      face = { nx: 0, ny: -stepY, nz: 0 };
+  const sx = direction.x < 0 ? -1 : 1;
+  const sy = direction.y < 0 ? -1 : 1;
+  const sz = direction.z < 0 ? -1 : 1;
+
+  const dx = direction.x === 0 ? Infinity : Math.abs(1 / direction.x);
+  const dy = direction.y === 0 ? Infinity : Math.abs(1 / direction.y);
+  const dz = direction.z === 0 ? Infinity : Math.abs(1 / direction.z);
+
+  let tx = direction.x === 0 ? Infinity : (sx > 0 ? x + 1 - origin.x : origin.x - x) * dx;
+  let ty = direction.y === 0 ? Infinity : (sy > 0 ? y + 1 - origin.y : origin.y - y) * dy;
+  let tz = direction.z === 0 ? Infinity : (sz > 0 ? z + 1 - origin.z : origin.z - z) * dz;
+
+  let face = { nx: 0, ny: 0, nz: 0 };
+  let gone = 0;
+
+  for (let step = 0; step < 220; step += 1) {
+    if (world.get(x, y, z) !== AIR) return { x, y, z, id: world.get(x, y, z), ...face };
+
+    if (tx < ty && tx < tz) {
+      x += sx;
+      gone = tx;
+      tx += dx;
+      face = { nx: -sx, ny: 0, nz: 0 };
+    } else if (ty < tz) {
+      y += sy;
+      gone = ty;
+      ty += dy;
+      face = { nx: 0, ny: -sy, nz: 0 };
     } else {
-      z += stepZ;
-      travelled = maxZ;
-      maxZ += deltaZ;
-      face = { nx: 0, ny: 0, nz: -stepZ };
+      z += sz;
+      gone = tz;
+      tz += dz;
+      face = { nx: 0, ny: 0, nz: -sz };
     }
-    if (travelled > maxDistance) return null;
+    if (gone > limit) return null;
   }
   return null;
 }
 
-function createExplorer() {
+/** The walker: indigo travelling coat, cream obi, straw hat and a paper lantern at the belt. */
+function makeWanderer() {
   const group = new THREE.Group();
-  group.name = 'explorer';
-  const cloak = new THREE.MeshStandardMaterial({ color: 0x3f7f83, roughness: 0.8, flatShading: true });
-  const cloth = new THREE.MeshStandardMaterial({ color: 0xd9c49c, roughness: 0.85, flatShading: true });
-  const skin = new THREE.MeshStandardMaterial({ color: 0xe8b48f, roughness: 0.9, flatShading: true });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x2b2b3c, roughness: 0.9, flatShading: true });
-  const glow = new THREE.MeshBasicMaterial({ color: 0x9ff6ff });
-  const box = new THREE.BoxGeometry(1, 1, 1);
-  const part = (material, sx, sy, sz, px, py, pz) => {
-    const mesh = new THREE.Mesh(box, material);
+  group.name = 'wanderer';
+
+  const indigo = new THREE.MeshStandardMaterial({ color: 0x35456b, roughness: 0.88, flatShading: true });
+  const cream = new THREE.MeshStandardMaterial({ color: 0xf0e3c9, roughness: 0.9, flatShading: true });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xd7a07a, roughness: 0.9, flatShading: true });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x2a2230, roughness: 0.9, flatShading: true });
+  const straw = new THREE.MeshStandardMaterial({ color: 0xd8b878, roughness: 0.95, flatShading: true });
+  const eye = new THREE.MeshBasicMaterial({ color: 0x2a2230 });
+  const warm = new THREE.MeshBasicMaterial({ color: 0xffd08a });
+
+  const unit = new THREE.BoxGeometry(1, 1, 1);
+
+  const piece = (material, sx, sy, sz, px, py, pz, parent = group) => {
+    const mesh = new THREE.Mesh(unit, material);
     mesh.scale.set(sx, sy, sz);
     mesh.position.set(px, py, pz);
     mesh.castShadow = true;
-    group.add(mesh);
+    parent.add(mesh);
     return mesh;
   };
 
   const legs = [];
   for (const side of [-1, 1]) {
-    const leg = new THREE.Group();
-    leg.position.set(side * 0.14, 0.62, 0);
-    const shin = new THREE.Mesh(box, dark);
-    shin.scale.set(0.2, 0.6, 0.24);
-    shin.position.y = -0.3;
-    shin.castShadow = true;
-    leg.add(shin);
-    group.add(leg);
-    legs.push(leg);
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.15, 0.6, 0);
+    piece(cream, 0.24, 0.58, 0.26, 0, -0.29, 0, hip);
+    piece(dark, 0.26, 0.09, 0.32, 0, -0.56, 0.03, hip);
+    group.add(hip);
+    legs.push(hip);
   }
-  part(cloak, 0.6, 0.68, 0.4, 0, 0.98, 0);
-  part(cloth, 0.66, 0.12, 0.44, 0, 0.68, 0);
-  part(skin, 0.44, 0.42, 0.42, 0, 1.55, 0);
-  part(dark, 0.46, 0.14, 0.44, 0, 1.72, 0);
-  part(glow, 0.1, 0.1, 0.06, 0.1, 1.58, 0.22);
-  part(glow, 0.1, 0.1, 0.06, -0.1, 1.58, 0.22);
-  part(cloth, 0.34, 0.3, 0.22, 0, 0.94, -0.28);
+
+  // Coat, obi and the coat's split skirt.
+  piece(indigo, 0.64, 0.66, 0.44, 0, 0.98, 0);
+  piece(indigo, 0.7, 0.24, 0.48, 0, 0.68, 0);
+  piece(cream, 0.66, 0.12, 0.45, 0, 0.93, 0);
+  piece(cream, 0.14, 0.3, 0.06, 0, 0.84, 0.24);
+  piece(skin, 0.45, 0.42, 0.43, 0, 1.56, 0);
+  piece(dark, 0.47, 0.2, 0.45, 0, 1.8, 0);
+  piece(eye, 0.09, 0.07, 0.05, 0.1, 1.58, 0.23);
+  piece(eye, 0.09, 0.07, 0.05, -0.1, 1.58, 0.23);
+
+  // The straw hat: a wide brim with a low crown, as the travellers on the isle wear.
+  const brim = new THREE.Mesh(new THREE.ConeGeometry(0.52, 0.2, 8), straw);
+  brim.position.set(0, 1.94, 0);
+  brim.castShadow = true;
+  group.add(brim);
+  const crown = new THREE.Mesh(spireGeometry(0.26, 0.2), straw);
+  crown.position.set(0, 1.96, 0);
+  group.add(crown);
+
+  // The belt lantern: the walker carries his own pool of warm light, which matters most on the
+  // unlit underside of the isle.
+  piece(warm, 0.16, 0.18, 0.12, -0.32, 0.82, 0.2);
+  const lantern = new THREE.PointLight(0xffb877, 2.0, 9, 2);
+  lantern.position.set(-0.32, 0.86, 0.28);
+  group.add(lantern);
+
   const arms = [];
   for (const side of [-1, 1]) {
-    const arm = new THREE.Group();
-    arm.position.set(side * 0.38, 1.28, 0);
-    const limb = new THREE.Mesh(box, cloak);
-    limb.scale.set(0.16, 0.56, 0.18);
-    limb.position.y = -0.24;
-    limb.castShadow = true;
-    arm.add(limb);
-    group.add(arm);
-    arms.push(arm);
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.4, 1.28, 0);
+    piece(indigo, 0.17, 0.58, 0.19, 0, -0.25, 0, shoulder);
+    piece(skin, 0.15, 0.14, 0.16, 0, -0.57, 0, shoulder);
+    group.add(shoulder);
+    arms.push(shoulder);
   }
+
   group.userData.legs = legs;
   group.userData.arms = arms;
   return group;
@@ -118,45 +142,51 @@ export class Game {
     this.hud = hud;
     this.audio = audio;
     this.seed = seed;
+
     this.mode = 'title';
-    this.viewMode = 'first';
+    this.viewMode = 'third';
     this.cameraOverride = null;
     this.onEnd = null;
+
     this.player = new Player();
     this.inventory = new Map();
     this.slot = 0;
-    this.crystals = [];
-    this.crystalFound = 0;
+    this.petalSpots = [];
+    this.petalsFound = 0;
     this.score = 0;
     this.placed = 0;
     this.broken = 0;
     this.health = 100;
     this.time = 0;
     this.flipCooldown = 0;
+    this.fallSpeed = 0;
     this.hurtCooldown = 0;
+
     this.view = null;
     this.world = null;
     this.meta = null;
     this.effects = null;
 
-    this.avatar = createExplorer();
+    this.avatar = makeWanderer();
     this.avatar.visible = false;
     this.scene.add(this.avatar);
 
-    this.highlight = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.004, 1.004, 1.004)),
-      new THREE.LineBasicMaterial({ color: 0xffd9a4, transparent: true, opacity: 0.85 }),
+    this.aim = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.006, 1.006, 1.006)),
+      new THREE.LineBasicMaterial({ color: 0xfff0c4, transparent: true, opacity: 0.9 }),
     );
-    this.highlight.visible = false;
-    this.scene.add(this.highlight);
+    this.aim.visible = false;
+    this.scene.add(this.aim);
 
     this.reset(seed);
   }
 
   reset(seed = this.seed) {
     this.seed = seed;
+
     if (this.view) this.view.dispose();
     if (this.effects) this.effects.removeFromParent();
+
     this.effects = new THREE.Group();
     this.effects.name = 'life';
     this.scene.add(this.effects);
@@ -166,33 +196,41 @@ export class Game {
     this.meta = meta;
     this.view = new WorldView(this.scene, world);
 
-    this.spawnCrystals();
-    this.birds = createBirds(this.effects, createRandom(seed + 3));
-    this.mites = createMites(this.effects, world, meta, createRandom(seed + 17));
-    this.particles = createParticles(this.effects, meta, createRandom(seed + 91));
-    this.critters = createCritters(this.effects, world, meta, createRandom(seed + 41));
+    this.spawnPetals();
+
+    const rnd = createRandom(seed + 71);
+    this.petalFall = createPetals(this.effects, seed + 3);
+    this.butterflies = createButterflies(this.effects, seed + 9);
+    this.pollen = createPollen(this.effects, seed + 21);
     this.bursts = createBursts(this.effects);
+
+    // A warm lamp inside the central hall, so the room reads from the doorway and from outside.
+    this.hallLight = new THREE.PointLight(0xffc27a, 4.2, 28, 1.4);
+    this.hallLight.position.set(meta.hall.x, meta.hall.y, meta.hall.z);
+    this.effects.add(this.hallLight);
 
     this.inventory = new Map();
     for (const name of HOTBAR) this.inventory.set(idOf(name), START_STOCK);
+
     this.slot = 0;
-    this.crystalFound = 0;
+    this.petalsFound = 0;
     this.score = 0;
     this.placed = 0;
     this.broken = 0;
     this.health = 100;
     this.time = 0;
     this.flipCooldown = 0;
+    this.fallSpeed = 0;
     this.hurtCooldown = 0;
     this.mode = 'title';
-    this.viewMode = 'first';
+    this.viewMode = 'third';
     this.cameraOverride = null;
 
     this.player.gravityDir = 1;
     this.player.placeAt(meta.spawn.x, meta.spawn.y, meta.spawn.z);
-    this.player.yaw = Math.PI * 0.75;
-    this.player.pitch = -0.06;
-    this.highlight.visible = false;
+    this.player.yaw = Math.PI;
+    this.player.pitch = -0.03;
+    this.aim.visible = false;
 
     this.hud.setMode('title');
     this.hud.setSelected(this.slot);
@@ -201,29 +239,44 @@ export class Game {
     this.updateCamera(0);
   }
 
-  spawnCrystals() {
-    const geometry = crystalGeometry(0.42);
-    const haloGeometry = crystalGeometry(0.64);
-    this.crystals = [];
-    for (const spot of this.meta.crystals) {
-      const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
-        color: 0xbdf7ff,
-        emissive: 0x36c9ee,
-        emissiveIntensity: 1.35,
-        metalness: 0.35,
-        roughness: 0.16,
-        flatShading: true,
-      }));
+  /** Nine blossoms of light: four in the halls, one under the gate, two on terraces, two below. */
+  spawnPetals() {
+    const body = new THREE.MeshStandardMaterial({
+      color: 0xffd6e3,
+      emissive: 0xf07ba0,
+      emissiveIntensity: 1.9,
+      metalness: 0.12,
+      roughness: 0.25,
+      flatShading: true,
+    });
+    const aura = new THREE.MeshBasicMaterial({
+      color: 0xffb3ca,
+      transparent: true,
+      opacity: 0.12,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const heart = new THREE.MeshBasicMaterial({ color: 0xffd9e4 });
+    const shard = petalGeometry(0.46);
+    const shell = petalGeometry(0.78);
+
+    this.petalSpots = [];
+    for (const spot of this.meta.petals) {
+      const mesh = new THREE.Mesh(shard, body);
       mesh.position.set(spot.x, spot.y, spot.z);
       mesh.castShadow = true;
-      const halo = new THREE.Mesh(haloGeometry, new THREE.MeshBasicMaterial({
-        color: 0x5cd8f2, transparent: true, opacity: 0.09,
-        blending: THREE.AdditiveBlending, depthWrite: false,
-      }));
-      mesh.add(halo);
+      mesh.add(new THREE.Mesh(shell, aura));
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 5), heart);
+      core.position.y = 0.05;
+      mesh.add(core);
       this.effects.add(mesh);
-      this.crystals.push({
-        x: spot.x, y: spot.y, z: spot.z, mesh, taken: false, phase: this.crystals.length * 1.7,
+      this.petalSpots.push({
+        x: spot.x,
+        y: spot.y,
+        z: spot.z,
+        mesh,
+        taken: false,
+        phase: this.petalSpots.length * 1.9,
       });
     }
   }
@@ -233,7 +286,7 @@ export class Game {
     this.hud.setMode('play');
     this.hud.hideOverlay();
     this.audio.ensure();
-    this.hud.banner('Flip gravity with F — fall up to the hanging isle', 3.2);
+    this.hud.banner('F or G turns gravity over — the isle has a second floor', 3.4);
   }
 
   restart() {
@@ -251,16 +304,20 @@ export class Game {
     this.syncHud();
   }
 
-  cycleSlot(direction) {
-    this.selectSlot((this.slot + direction + HOTBAR.length) % HOTBAR.length);
+  cycleSlot(step) {
+    this.selectSlot((this.slot + step + HOTBAR.length) % HOTBAR.length);
   }
 
   flipGravity() {
     if (this.mode !== 'play' || this.flipCooldown > 0) return;
     this.player.flip();
     this.flipCooldown = 0.22;
+    this.fallSpeed = 0;
     this.audio.flip();
-    this.hud.banner(this.player.gravityDir < 0 ? 'Gravity flipped — you fall up' : 'Gravity restored — you fall down', 1.7);
+    this.hud.banner(
+      this.player.gravityDir < 0 ? 'Gravity turned — you fall up' : 'Gravity righted — you fall down',
+      1.8,
+    );
     this.syncHud();
   }
 
@@ -270,26 +327,26 @@ export class Game {
   }
 
   pick() {
-    return raycastVoxels(this.world, this.player.eye(), this.player.look(), REACH);
+    return castRay(this.world, this.player.eye(), this.player.look(), REACH);
   }
 
   primary() {
     if (this.mode !== 'play') return;
     const hit = this.pick();
     if (!hit) return;
+
     const id = this.world.get(hit.x, hit.y, hit.z);
-    if (id === AIR || id === BLOCK.water) return;
+    if (id === AIR) return;
     const def = defOf(id);
+
     this.world.set(hit.x, hit.y, hit.z, AIR);
     this.view.refreshCell(hit.x, hit.y, hit.z);
     this.broken += 1;
     this.score += 2;
-    if (def.placeable) {
-      this.inventory.set(id, Math.min(99, (this.inventory.get(id) || 0) + 1));
-    }
+    if (def.placeable) this.inventory.set(id, Math.min(99, (this.inventory.get(id) || 0) + 1));
+
     this.bursts.spawn(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, def.color, this.player.gravityDir, 8);
     this.audio.breakBlock();
-    this.settle(hit.x, hit.y, hit.z);
     this.syncHud();
   }
 
@@ -297,112 +354,77 @@ export class Game {
     if (this.mode !== 'play') return;
     const hit = this.pick();
     if (!hit) return;
+
     const x = hit.x + hit.nx;
     const y = hit.y + hit.ny;
     const z = hit.z + hit.nz;
     if (this.world.get(x, y, z) !== AIR) return;
+
     const id = this.selectedId;
     const stock = this.inventory.get(id) || 0;
     if (stock <= 0) {
       this.audio.deny();
-      this.hud.banner(`No ${labelOf(id)} left — break some to restock`, 1.4);
+      this.hud.banner(`No ${labelOf(id)} left — break some to restock`, 1.5);
       return;
     }
     if (this.player.overlapsCell(x, y, z)) return;
-    const capDir = this.player.gravityDir;
-    this.world.set(x, y, z, id, capDir);
+
+    this.world.set(x, y, z, id, this.player.gravityDir);
     this.view.refreshCell(x, y, z);
     this.inventory.set(id, stock - 1);
     this.placed += 1;
     this.score += 6;
     this.audio.placeBlock();
-    this.settle(x, y, z);
     this.syncHud();
   }
 
-  /** Sand and other loose blocks fall the way gravity currently pulls — up, when it is flipped. */
-  settle(x, y, z) {
-    const pull = -this.player.gravityDir;
-    const touched = new Set();
-    for (let pass = 0; pass < 90; pass += 1) {
-      let moved = false;
-      for (let step = 0; step <= 26; step += 1) {
-        const yy = pull > 0 ? y - 13 + step : y + 13 - step;
-        for (let dx = -2; dx <= 2; dx += 1) {
-          for (let dz = -2; dz <= 2; dz += 1) {
-            const cx = x + dx;
-            const cz = z + dz;
-            if (this.world.get(cx, yy, cz) !== BLOCK.sand) continue;
-            if (!this.world.isAir(cx, yy + pull, cz)) continue;
-            this.world.set(cx, yy, cz, AIR);
-            this.world.set(cx, yy + pull, cz, BLOCK.sand, 1);
-            touched.add(`${cx},${yy},${cz}`);
-            touched.add(`${cx},${yy + pull},${cz}`);
-            moved = true;
-          }
-        }
-      }
-      if (!moved) break;
-    }
-    for (const key of touched) {
-      const [cx, cy, cz] = key.split(',').map(Number);
-      this.view.refreshCell(cx, cy, cz);
-    }
-  }
-
-  collectCrystals() {
+  collectPetals() {
     const centre = this.player.centre();
-    for (const crystal of this.crystals) {
-      if (crystal.taken) continue;
-      const dx = crystal.x - centre.x;
-      const dy = crystal.y - centre.y;
-      const dz = crystal.z - centre.z;
-      if (dx * dx + dy * dy + dz * dz > 1.55) continue;
-      crystal.taken = true;
-      crystal.mesh.visible = false;
-      this.crystalFound += 1;
-      this.score += 140;
+    for (const petal of this.petalSpots) {
+      if (petal.taken) continue;
+      const dx = petal.x - centre.x;
+      const dy = petal.y - centre.y;
+      const dz = petal.z - centre.z;
+      if (dx * dx + dy * dy + dz * dz > 3.6) continue;
+
+      petal.taken = true;
+      petal.mesh.visible = false;
+      this.petalsFound += 1;
+      this.score += 150;
       this.audio.collect();
-      this.bursts.spawn(crystal.x, crystal.y, crystal.z, 0x8ff2ff, this.player.gravityDir, 10);
-      this.hud.banner(`Sky-crystal ${this.crystalFound} of ${GOAL_CRYSTALS}`, 1.6);
+      this.bursts.spawn(petal.x, petal.y, petal.z, 0xf7a8c2, this.player.gravityDir, 14);
+      this.hud.banner(`Petal ${this.petalsFound} of ${GOAL_PETALS}`, 1.7);
       this.syncHud();
-      if (this.crystalFound >= GOAL_CRYSTALS) this.win();
+      if (this.petalsFound >= GOAL_PETALS) this.win();
     }
   }
 
-  damage(dt) {
-    if (this.hurtCooldown > 0) this.hurtCooldown -= dt;
-    const box = this.player.bounds();
-    let burn = 0;
-    for (let x = Math.floor(box.minX); x <= Math.floor(box.maxX); x += 1) {
-      for (let y = Math.floor(box.minY); y <= Math.floor(box.maxY); y += 1) {
-        for (let z = Math.floor(box.minZ); z <= Math.floor(box.maxZ); z += 1) {
-          burn = Math.max(burn, defOf(this.world.get(x, y, z)).damage);
+  /** A hard landing costs spirit; resting on solid ground gives it back. */
+  land(travelled) {
+    if (this.player.onGround) {
+      if (this.fallSpeed > 18) {
+        const lost = Math.min(40, (this.fallSpeed - 18) * 2.4);
+        this.health -= lost;
+        this.audio.hurt();
+        this.hud.banner('That landing knocked the wind out of you', 1.4);
+        if (this.health <= 0) {
+          this.health = 0;
+          this.lose('The fall broke your spirit on the stone.');
         }
       }
+      this.fallSpeed = 0;
+    } else if (Math.abs(this.player.vel.y) > this.fallSpeed) {
+      this.fallSpeed = Math.abs(this.player.vel.y);
     }
-    if (burn > 0) {
-      this.health -= burn * dt;
-      if (this.hurtCooldown <= 0) {
-        this.audio.hurt();
-        this.hurtCooldown = 0.7;
-        this.hud.banner('Emberflow burns — climb away', 1.2);
-      }
-      if (this.health <= 0) {
-        this.health = 0;
-        this.lose('The emberflow burned the last of your vitality.');
-      }
-    } else if (this.health < 100) {
-      this.health = Math.min(100, this.health + dt * 1.6);
-    }
+    if (this.health > 0 && this.health < 100) this.health = Math.min(100, this.health + travelled * 2.2);
   }
 
-  checkVoid() {
+  checkFall() {
     const y = this.player.pos.y;
-    if (y < -VOID_Y || y > VOID_Y + 60) {
-      this.lose(this.player.gravityDir < 0
-        ? 'You fell up past the last island and the sky let you go.'
-        : 'You slipped past the last island into the deep below.');
+    if (y < CLOUD_SEA_Y + 1) {
+      this.lose('You missed the isle. The cloud sea closed over you.');
+    } else if (y > VOID_Y) {
+      this.lose('Gravity carried you up past the last petal into the empty sky.');
     }
   }
 
@@ -412,7 +434,7 @@ export class Game {
     this.health = Math.max(this.health, 1);
     this.hud.setMode('won');
     this.hud.showOverlay('won', {
-      summary: `Score ${this.score} · ${this.placed} blocks placed · ${this.broken} broken`,
+      summary: `Score ${this.score} · ${this.placed} blocks set · ${this.broken} broken`,
     });
     this.audio.win();
     if (this.onEnd) this.onEnd('won');
@@ -424,7 +446,7 @@ export class Game {
     this.hud.setMode('lost');
     this.hud.showOverlay('lost', {
       reason,
-      summary: `Crystals ${this.crystalFound} / ${GOAL_CRYSTALS} · Score ${this.score} · ${this.placed} blocks placed`,
+      summary: `Petals ${this.petalsFound} / ${GOAL_PETALS} · Score ${this.score} · ${this.placed} blocks set`,
     });
     this.audio.lose();
     if (this.onEnd) this.onEnd('lost');
@@ -432,8 +454,8 @@ export class Game {
 
   syncHud() {
     this.hud.update({
-      crystals: this.crystalFound,
-      goal: GOAL_CRYSTALS,
+      petals: this.petalsFound,
+      goal: GOAL_PETALS,
       score: this.score,
       placed: this.placed,
       health: this.health,
@@ -444,33 +466,42 @@ export class Game {
 
   updateCamera() {
     const camera = this.camera;
-    if (this.cameraOverride) {
-      camera.position.copy(this.cameraOverride.position);
-      camera.lookAt(this.cameraOverride.target);
-      const fov = this.cameraOverride.fov ?? VIEW.fov;
+    const setFov = (fov) => {
       if (camera.fov !== fov) {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
+    };
+
+    if (this.cameraOverride) {
+      camera.position.copy(this.cameraOverride.position);
+      camera.lookAt(this.cameraOverride.target);
+      setFov(this.cameraOverride.fov ?? VIEW.fov);
       return;
     }
-    if (camera.fov !== VIEW.fov) {
-      camera.fov = VIEW.fov;
-      camera.updateProjectionMatrix();
+
+    if (this.mode === 'title') {
+      const sway = Math.sin(this.time * 0.08) * 8;
+      camera.position.set(sway, 56 + Math.sin(this.time * 0.11) * 1.6, 104);
+      camera.lookAt(0, 36, -6);
+      setFov(56);
+      return;
     }
-    const eye = this.player.eye();
-    const look = this.player.look();
+
     if (this.viewMode === 'third') {
-      const target = this.player.centre();
+      const around = this.player.centre();
+      const view = this.player.look();
       camera.position.set(
-        target.x - look.x * VIEW.thirdDistance,
-        target.y - look.y * VIEW.thirdDistance + VIEW.thirdHeight,
-        target.z - look.z * VIEW.thirdDistance,
+        around.x - view.x * VIEW.thirdDistance,
+        around.y - view.y * VIEW.thirdDistance + VIEW.thirdHeight,
+        around.z - view.z * VIEW.thirdDistance,
       );
-      camera.lookAt(target.x + look.x * 6, target.y + look.y * 6, target.z + look.z * 6);
+      camera.lookAt(around.x + view.x * 7, around.y + view.y * 7, around.z + view.z * 7);
+      setFov(VIEW.fov);
     } else {
-      camera.position.copy(eye);
+      camera.position.copy(this.player.eye());
       camera.rotation.set(this.player.pitch, this.player.yaw + Math.PI, 0, 'YXZ');
+      setFov(VIEW.fov);
     }
   }
 
@@ -478,23 +509,24 @@ export class Game {
     const feet = this.player.pos;
     this.avatar.position.set(feet.x, feet.y, feet.z);
     this.avatar.rotation.set(this.player.gravityDir > 0 ? 0 : Math.PI, this.player.yaw, 0, 'YXZ');
+
     const swing = Math.sin(this.player.walkPhase) * 0.55;
-    const legs = this.avatar.userData.legs;
-    const arms = this.avatar.userData.arms;
+    const { legs, arms } = this.avatar.userData;
     legs[0].rotation.x = swing;
     legs[1].rotation.x = -swing;
     arms[0].rotation.x = -swing * 0.6;
     arms[1].rotation.x = swing * 0.6;
+
     this.avatar.visible = this.viewMode === 'third' || this.mode !== 'play';
   }
 
-  animateCrystals(dt) {
-    for (const crystal of this.crystals) {
-      if (crystal.taken) continue;
-      crystal.phase += dt;
-      crystal.mesh.rotation.y += dt * 1.1;
-      crystal.mesh.position.y = crystal.y + Math.sin(crystal.phase * 1.6) * 0.16;
-      crystal.mesh.position.x = crystal.x + Math.sin(crystal.phase * 0.7) * 0.05;
+  animatePetals(dt) {
+    for (const petal of this.petalSpots) {
+      if (petal.taken) continue;
+      petal.phase += dt;
+      petal.mesh.rotation.y += dt * 0.9;
+      petal.mesh.position.y = petal.y + Math.sin(petal.phase * 1.5) * 0.16;
+      petal.mesh.position.x = petal.x + Math.sin(petal.phase * 0.6) * 0.05;
     }
   }
 
@@ -502,45 +534,53 @@ export class Game {
     this.time += dt;
     this.flipCooldown = Math.max(0, this.flipCooldown - dt);
     this.hud.tick(dt);
+
     this.view.update(dt);
-    this.birds.update(dt);
-    this.mites.update(dt);
-    if (this.critters) this.critters.update(dt);
-    this.particles.update(dt, this.player.gravityDir);
+    this.petalFall.update(dt);
+    this.butterflies.update(dt);
+    this.pollen.update(dt);
     this.bursts.update(dt);
-    this.animateCrystals(dt);
+    this.animatePetals(dt);
+
+    const charged = this.petalsFound / GOAL_PETALS;
+    this.hallLight.intensity = 3.8 + charged * 1.8 + Math.sin(this.time * 3.1) * 0.18;
 
     if (this.mode !== 'play') {
       this.updateAvatar();
       this.updateCamera();
-      this.highlight.visible = false;
+      this.aim.visible = false;
       return;
     }
 
-    const forward = new THREE.Vector3(Math.sin(this.player.yaw), 0, Math.cos(this.player.yaw));
-    const right = new THREE.Vector3().crossVectors(forward, Y_AXIS).normalize();
+    const yaw = this.player.yaw;
+    const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    const right = new THREE.Vector3().crossVectors(forward, UP).normalize();
     const wish = new THREE.Vector3()
       .addScaledVector(forward, input.forward)
       .addScaledVector(right, input.right);
     if (wish.lengthSq() > 0) wish.normalize();
 
     this.player.step(this.world, dt, wish, input.jump);
+    this.land(dt);
+    if (this.mode !== 'play') {
+      this.updateAvatar();
+      this.updateCamera();
+      return;
+    }
     this.updateAvatar();
     this.updateCamera();
 
-    this.collectCrystals();
-    this.damage(dt);
-    this.checkVoid();
+    this.collectPetals();
+    this.checkFall();
 
     const hit = this.pick();
     if (hit) {
-      this.highlight.visible = true;
-      this.highlight.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+      this.aim.visible = true;
+      this.aim.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
     } else {
-      this.highlight.visible = false;
+      this.aim.visible = false;
     }
 
     this.syncHud();
   }
 }
-

@@ -1,39 +1,51 @@
-// Tumble Isles — the hand-in program (Node 22, standard library only).
+// Sakura Hollow hand-in program (Node 22, standard library only).
 //
-// game/ is the whole game as plain static files (index.html, its ES modules and the vendored
-// three.js build), so it plays from any static server with no build step. This program copies
-// game/ and screenshots/ from this repository to the output directory and writes dossier.json,
-// the source-and-screenshots summary the judge reads, using the kit's vendored library.
+// The game itself is a folder of static files: game/index.html, the ES modules under game/src and
+// the vendored three.js build. There is no bundler and no install step, so what is handed in is
+// exactly what a browser loads.
+//
+// This program collects the entry:
+//
+//   * game/          — the playable build
+//   * screenshots/   — the four 1280x720 captures
+//   * dossier.json   — the kit's buildDossier, with the source text embedded
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 //
-// It only ever removes its own outputs (game/, screenshots/, dossier.json) from the output
-// directory, so running it twice leaves the same bytes behind.
+// Without MAKEFUN_OUTPUT_DIR the target is /output, which is where the grader looks. Only the
+// three things this program owns are removed before copying, so repeated runs are safe.
 
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
-const root = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const here = fileURLToPath(new URL('.', import.meta.url));
+const output = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-const OWN_OUTPUTS = ['game', 'screenshots', 'dossier.json'];
-mkdirSync(out, { recursive: true });
-for (const name of OWN_OUTPUTS) {
-  rmSync(join(out, name), { recursive: true, force: true });
+const OWNED = ['game', 'screenshots', 'dossier.json'];
+
+mkdirSync(output, { recursive: true });
+for (const entry of OWNED) {
+  rmSync(join(output, entry), { recursive: true, force: true });
 }
 
-cpSync(join(root, 'game'), join(out, 'game'), { recursive: true });
-if (existsSync(join(root, 'screenshots'))) {
-  cpSync(join(root, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+cpSync(join(here, 'game'), join(output, 'game'), { recursive: true });
+
+const shotsFrom = join(here, 'screenshots');
+const shotsTo = join(output, 'screenshots');
+if (existsSync(shotsFrom)) {
+  cpSync(shotsFrom, shotsTo, { recursive: true });
 } else {
-  mkdirSync(join(out, 'screenshots'), { recursive: true });
+  mkdirSync(shotsTo, { recursive: true });
 }
 
+// Caps mirror the scorer's gate: the embedded source text may not exceed 160 KiB, screenshots are
+// limited to four at 256 KiB, game/ to 993 files and 48 MiB, and every relative path must stay
+// under 1000 bytes.
 writeFileSync(
-  join(out, 'dossier.json'),
-  buildDossier(out, {
+  join(output, 'dossier.json'),
+  buildDossier(output, {
     text_max_bytes: 163840,
     screenshots: { max: 4, max_bytes: 262144 },
     game_max_files: 993,
@@ -41,3 +53,5 @@ writeFileSync(
     game_path_max_bytes: 1000,
   }),
 );
+
+console.log('Sakura Hollow packed into', output);

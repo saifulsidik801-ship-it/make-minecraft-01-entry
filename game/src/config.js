@@ -1,38 +1,48 @@
-// The numbers the whole game shares: the fixed step, the player's body and the goal.
+// Shared constants. Anything two modules must agree on sits here: the simulation tick, the
+// cloud sea that ends a fall, the walker's body, the reach, the petal goal and the camera.
 
+/** Fixed simulation step in seconds. */
 export const STEP = 1 / 60;
+
+/** Seed used when the address bar does not name one. */
 export const DEFAULT_SEED = 20261128;
 
-/** How far the player can break or place from the eye. */
-export const REACH = 6.2;
+/** How far the pick reaches from the eye. */
+export const REACH = 6.0;
 
-/** Crystals to gather before the run is won. */
-export const GOAL_CRYSTALS = 9;
+/** The pagoda bell rings once this many petals are home. */
+export const GOAL_PETALS = 9;
 
-/** The void starts this far beyond the isles, in either gravity direction. */
-export const VOID_Y = 128;
+/** Top of the cloud sea. Sink under it and the wind carries you back to the path. */
+export const CLOUD_SEA_Y = -22;
 
+/** Above this the sky is empty. */
+export const VOID_Y = 190;
+
+/** The walker: a slim box in a travelling coat, plus the forces that move it. */
 export const PLAYER = {
   width: 0.62,
   height: 1.78,
   eye: 1.56,
-  speed: 6.1,
-  jump: 8.7,
+  speed: 6.15,
+  jump: 8.8,
   gravity: 27,
-  terminal: 42,
+  terminal: 44,
 };
 
+/** Blocks of each kind given out at the start of a run. */
 export const START_STOCK = 18;
 
-export const TITLE = 'Tumble Isles';
+export const TITLE = 'Sakura Hollow';
 
-/** Hotbar order and the starting stock of each block. */
-export const HOTBAR = ['meadow', 'loam', 'stone', 'sand', 'wood', 'planks', 'torch'];
+/** Seven placeable kinds, in hotbar order. */
+export const HOTBAR = ['grass', 'stone', 'path', 'sakurawood', 'sakuraleaves', 'lantern', 'roof'];
 
+/** Camera settings shared by the live view and screenshot staging. */
 export const VIEW = {
-  fov: 62,
+  fov: 61,
   near: 0.08,
-  far: 1800,
-  thirdDistance: 8.5,
-  thirdHeight: 2.2,
+  far: 2600,
+  thirdDistance: 9.0,
+  thirdHeight: 2.4,
 };

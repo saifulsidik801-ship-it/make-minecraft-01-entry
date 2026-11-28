@@ -1,16 +1,17 @@
-// The player's body: an axis-aligned box that walks on whichever side its gravity points at.
-// pos.y is the contact edge (the feet plane when gravity pulls down, the head plane when it pulls
-// up), so a flip only has to move the box to the other side of the same centre.
+// The traveller. A thin upright box that stands on whatever surface its gravity points at.
+// `pos.y` is the touching edge: the soles when gravity pulls down, the crown when it pulls up.
+// Flipping rolls the body over its middle, so the feet land on the ceiling overhead.
 
 import * as THREE from '../vendor/three.module.min.js';
 import { PLAYER } from './config.js';
 
 const HALF = PLAYER.width / 2;
 const SKIN = 1e-4;
+const MID = PLAYER.height / 2;
 
 export class Player {
   constructor() {
-    this.pos = new THREE.Vector3(0, 20, 0);
+    this.pos = new THREE.Vector3(0, 26, 0);
     this.vel = new THREE.Vector3();
     this.gravityDir = 1;
     this.onGround = false;
@@ -26,20 +27,21 @@ export class Player {
     this.onGround = false;
   }
 
+  /** The collision box, hung from the contact edge in the current gravity. */
   bounds() {
-    const y0 = this.gravityDir > 0 ? this.pos.y : this.pos.y - PLAYER.height;
+    const low = this.gravityDir > 0 ? this.pos.y : this.pos.y - PLAYER.height;
     return {
       minX: this.pos.x - HALF,
       maxX: this.pos.x + HALF,
-      minY: y0,
-      maxY: y0 + PLAYER.height,
+      minY: low,
+      maxY: low + PLAYER.height,
       minZ: this.pos.z - HALF,
       maxZ: this.pos.z + HALF,
     };
   }
 
   centre() {
-    return new THREE.Vector3(this.pos.x, this.pos.y + this.gravityDir * PLAYER.height * 0.5, this.pos.z);
+    return new THREE.Vector3(this.pos.x, this.pos.y + this.gravityDir * MID, this.pos.z);
   }
 
   eye() {
@@ -47,21 +49,20 @@ export class Player {
   }
 
   look() {
-    const cosPitch = Math.cos(this.pitch);
+    const flat = Math.cos(this.pitch);
     return new THREE.Vector3(
-      Math.sin(this.yaw) * cosPitch,
+      Math.sin(this.yaw) * flat,
       Math.sin(this.pitch),
-      Math.cos(this.yaw) * cosPitch,
+      Math.cos(this.yaw) * flat,
     ).normalize();
   }
 
-  /** One physics step. `wish` is a normalised world-space walk direction on x/z. */
+  /** Advance one fixed tick. `wish` is a normalised direction on the x/z plane. */
   step(world, dt, wish, jump) {
-    const accel = this.onGround ? 52 : 22;
-    const targetX = wish.x * PLAYER.speed;
-    const targetZ = wish.z * PLAYER.speed;
-    this.vel.x += (targetX - this.vel.x) * Math.min(1, accel * dt);
-    this.vel.z += (targetZ - this.vel.z) * Math.min(1, accel * dt);
+    const grip = this.onGround ? 54 : 20;
+    const blend = Math.min(1, grip * dt);
+    this.vel.x += (wish.x * PLAYER.speed - this.vel.x) * blend;
+    this.vel.z += (wish.z * PLAYER.speed - this.vel.z) * blend;
     if (Math.abs(this.vel.x) < 0.002) this.vel.x = 0;
     if (Math.abs(this.vel.z) < 0.002) this.vel.z = 0;
 
@@ -82,8 +83,10 @@ export class Player {
     if (this.moving && this.onGround) this.walkPhase += dt * 9;
   }
 
+  /** Slide along one axis, then push the box back out of any rock it entered. */
   moveAxis(world, axis, delta) {
     if (delta === 0) return;
+
     if (axis === 'x') this.pos.x += delta;
     else if (axis === 'z') this.pos.z += delta;
     else this.pos.y += delta;
@@ -100,22 +103,27 @@ export class Player {
       for (let y = y0; y <= y1; y += 1) {
         for (let z = z0; z <= z1; z += 1) {
           if (!world.isSolid(x, y, z)) continue;
+
           if (axis === 'x') {
-            if (delta > 0) this.pos.x = Math.min(this.pos.x, x - HALF - SKIN);
-            else this.pos.x = Math.max(this.pos.x, x + 1 + HALF + SKIN);
+            this.pos.x = delta > 0
+              ? Math.min(this.pos.x, x - HALF - SKIN)
+              : Math.max(this.pos.x, x + 1 + HALF + SKIN);
             this.vel.x = 0;
           } else if (axis === 'z') {
-            if (delta > 0) this.pos.z = Math.min(this.pos.z, z - HALF - SKIN);
-            else this.pos.z = Math.max(this.pos.z, z + 1 + HALF + SKIN);
+            this.pos.z = delta > 0
+              ? Math.min(this.pos.z, z - HALF - SKIN)
+              : Math.max(this.pos.z, z + 1 + HALF + SKIN);
             this.vel.z = 0;
           } else if (delta > 0) {
-            if (this.gravityDir > 0) this.pos.y = Math.min(this.pos.y, y - PLAYER.height - SKIN);
-            else this.pos.y = Math.min(this.pos.y, y - SKIN);
+            this.pos.y = this.gravityDir > 0
+              ? Math.min(this.pos.y, y - PLAYER.height - SKIN)
+              : Math.min(this.pos.y, y - SKIN);
             this.vel.y = 0;
             if (this.gravityDir < 0) this.onGround = true;
           } else {
-            if (this.gravityDir > 0) this.pos.y = Math.max(this.pos.y, y + 1 + SKIN);
-            else this.pos.y = Math.max(this.pos.y, y + 1 + PLAYER.height + SKIN);
+            this.pos.y = this.gravityDir > 0
+              ? Math.max(this.pos.y, y + 1 + SKIN)
+              : Math.max(this.pos.y, y + 1 + PLAYER.height + SKIN);
             this.vel.y = 0;
             if (this.gravityDir > 0) this.onGround = true;
           }
@@ -124,21 +132,19 @@ export class Player {
     }
   }
 
-  /** Pivot the body to the other side of its centre when gravity turns over. */
+  /** Turn the body over about its middle when gravity changes sign. */
   flip() {
     this.pos.y += this.gravityDir * PLAYER.height;
-    this.gravityDir *= -1;
-    this.vel.y = this.gravityDir * 1.4;
+    this.gravityDir = -this.gravityDir;
+    this.vel.y = this.gravityDir * 1.2;
     this.onGround = false;
   }
 
-  /** Does the box overlap this voxel cell? Used to refuse placing a block inside yourself. */
+  /** Whether a block placed in this cell would land inside the body. */
   overlapsCell(x, y, z) {
-    const box = this.bounds();
-    return (
-      box.maxX > x && box.minX < x + 1
-      && box.maxY > y && box.minY < y + 1
-      && box.maxZ > z && box.minZ < z + 1
-    );
+    const b = this.bounds();
+    return b.maxX > x && b.minX < x + 1
+      && b.maxY > y && b.minY < y + 1
+      && b.maxZ > z && b.minZ < z + 1;
   }
 }

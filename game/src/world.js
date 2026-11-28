@@ -1,7 +1,10 @@
-// The voxel grid: a sparse map of integer cells, each holding a block id and the direction its
-// lighter cap faces (+1 up, -1 down — an upside-down island's grass faces the sky beneath it).
+// A sparse voxel grid: only occupied cells are stored, keyed by their integer coordinates. Each
+// cell also remembers which face carries the light plate (up for the island, down for its belly),
+// so the same store can describe both gravities.
 
 import { AIR, defOf } from './blocks.js';
+
+const keyOf = (x, y, z) => `${x},${y},${z}`;
 
 export class World {
   constructor() {
@@ -10,41 +13,45 @@ export class World {
   }
 
   static key(x, y, z) {
-    return `${x},${y},${z}`;
+    return keyOf(x, y, z);
   }
 
   entry(x, y, z) {
-    return this.cells.get(World.key(x, y, z));
+    return this.cells.get(keyOf(x, y, z));
   }
 
   get(x, y, z) {
-    const cell = this.cells.get(World.key(x, y, z));
+    const cell = this.cells.get(keyOf(x, y, z));
     return cell ? cell.id : AIR;
   }
 
+  /** Write a cell; AIR clears it. Returns whatever id was there before. */
   set(x, y, z, id, capDir = 1) {
-    const key = World.key(x, y, z);
-    const previous = this.cells.get(key);
+    const k = keyOf(x, y, z);
+    const held = this.cells.get(k);
+    const before = held ? held.id : AIR;
+
     if (id === AIR) {
-      if (previous) this.cells.delete(key);
+      if (held) this.cells.delete(k);
     } else {
-      this.cells.set(key, { x, y, z, id, capDir });
+      this.cells.set(k, { x, y, z, id, capDir });
     }
-    if ((previous ? previous.id : AIR) !== id) this.version += 1;
-    return previous ? previous.id : AIR;
+
+    if (before !== id) this.version += 1;
+    return before;
   }
 
   isSolid(x, y, z) {
-    const cell = this.cells.get(World.key(x, y, z));
+    const cell = this.cells.get(keyOf(x, y, z));
     return cell ? defOf(cell.id).solid : false;
   }
 
   isAir(x, y, z) {
-    return !this.cells.has(World.key(x, y, z));
+    return !this.cells.has(keyOf(x, y, z));
   }
 
   def(x, y, z) {
-    const cell = this.cells.get(World.key(x, y, z));
+    const cell = this.cells.get(keyOf(x, y, z));
     return defOf(cell ? cell.id : AIR);
   }
 

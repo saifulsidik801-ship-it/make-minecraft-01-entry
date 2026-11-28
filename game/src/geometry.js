@@ -1,115 +1,86 @@
-// Block geometry: a chamfered cube rather than a plain box, so every block catches the dusk light
-// on a cut edge. Face quads, bevel strips and corner triangles are emitted as one triangle soup;
-// three.js then gives each triangle its own flat normal, which is what makes the edges read.
+// Geometry the world and the pickups share. Only the leaves use rounded caps; every other shape is
+// the plain unit cube so instances merge into a handful of draw calls.
 
 import * as THREE from '../vendor/three.module.min.js';
 
-const X = [1, 0, 0];
-const Y = [0, 1, 0];
-const Z = [0, 0, 1];
-const AXES = [X, Y, Z];
+const UNIT = 1;
 
-const scale = (v, k) => [v[0] * k, v[1] * k, v[2] * k];
-const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** One cube, placed at a cell centre by the instanced renderer. */
+export const CUBE = new THREE.BoxGeometry(UNIT, UNIT, UNIT);
 
-/** Build a 1x1x1 chamfered cube: six inset faces, twelve bevel strips, eight corner facets. */
-export function chamferCube(bevel = 0.085) {
-  const h = 0.5;
-  const b = Math.min(Math.max(bevel, 0.005), h * 0.45);
-  const i = h - b;
-  const corners = [];
+/** A squat cube for the top plate of a block that catches the sky. */
+export function capGeometry() {
+  return new THREE.BoxGeometry(UNIT * 0.9, UNIT * 0.12, UNIT * 0.9);
+}
 
-  // Every triangle is oriented outward by testing its normal against its own centroid.
-  const tri = (p0, p1, p2) => {
-    const centroid = scale(add(add(p0, p1), p2), 1 / 3);
-    let a = p0;
-    let c = p1;
-    let d = p2;
-    if (dot(cross(sub(c, a), sub(d, a)), centroid) < 0) {
-      const swap = c;
-      c = d;
-      d = swap;
-    }
-    corners.push(a, c, d);
-  };
-  const quad = (p0, p1, p2, p3) => {
-    tri(p0, p1, p2);
-    tri(p0, p2, p3);
-  };
+/** Two crossed quads for flowers, grass tufts and hanging petals. */
+export function crossGeometry(width = 0.9, height = 0.9) {
+  const a = new THREE.PlaneGeometry(width, height);
+  a.translate(0, height * 0.5 - 0.5, 0);
+  const b = a.clone();
+  b.rotateY(Math.PI / 2);
+  const merged = new THREE.BufferGeometry();
+  const posA = a.getAttribute('position');
+  const posB = b.getAttribute('position');
+  const uvA = a.getAttribute('uv');
+  const uvB = b.getAttribute('uv');
+  const normalA = a.getAttribute('normal');
+  const normalB = b.getAttribute('normal');
 
-  // Six faces: the plane sits at +/-h on its axis and is inset to +/-i on the other two.
-  for (const axis of AXES) {
-    const others = AXES.filter((v) => v !== axis);
-    for (const sign of [-1, 1]) {
-      const face = scale(axis, sign * h);
-      const [u, w] = others;
-      quad(
-        add(add(face, scale(u, -i)), scale(w, -i)),
-        add(add(face, scale(u, i)), scale(w, -i)),
-        add(add(face, scale(u, i)), scale(w, i)),
-        add(add(face, scale(u, -i)), scale(w, i)),
-      );
-    }
+  const position = new Float32Array(posA.count * 3 + posB.count * 3);
+  position.set(posA.array, 0);
+  position.set(posB.array, posA.count * 3);
+  const uv = new Float32Array(uvA.count * 2 + uvB.count * 2);
+  uv.set(uvA.array, 0);
+  uv.set(uvB.array, uvA.count * 2);
+  const normal = new Float32Array(normalA.count * 3 + normalB.count * 3);
+  normal.set(normalA.array, 0);
+  normal.set(normalB.array, normalA.count * 3);
+
+  const indexA = a.getIndex();
+  const indexB = b.getIndex();
+  const offset = posA.count;
+  const index = new Uint16Array(indexA.count + indexB.count);
+  for (let i = 0; i < indexA.count; i += 1) index[i] = indexA.getX(i);
+  for (let i = 0; i < indexB.count; i += 1) index[offset + i] = indexB.getX(i) + offset;
+
+  merged.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  merged.setIndex(new THREE.BufferAttribute(index, 1));
+  a.dispose();
+  b.dispose();
+  return merged;
+}
+
+/** The glowing five-lobed petal carried back to the pagoda. */
+export function petalGeometry(radius = 0.56) {
+  const shape = new THREE.Shape();
+  const lobes = 5;
+  for (let i = 0; i <= 96; i += 1) {
+    const turn = (i / 96) * Math.PI * 2;
+    // Five soft lobes, pinched at the centre so it reads as a blossom from every side.
+    const wave = 0.72 + 0.28 * Math.cos(turn * lobes);
+    const r = radius * wave;
+    const x = Math.cos(turn) * r;
+    const y = Math.sin(turn) * r;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
   }
-
-  // Twelve bevel strips, one per cube edge, running the length of the third axis.
-  for (let pa = 0; pa < 3; pa += 1) {
-    for (let pb = pa + 1; pb < 3; pb += 1) {
-      const a = AXES[pa];
-      const c = AXES[pb];
-      const along = AXES[3 - pa - pb];
-      for (const sa of [-1, 1]) {
-        for (const sc of [-1, 1]) {
-          // The strip runs along `along`, and its cross-section is the short bevel between the
-          // two face planes at a*sa*h and c*sc*h.
-          const start = add(scale(a, sa * h), scale(c, sc * i));
-          const end = add(scale(a, sa * i), scale(c, sc * h));
-          quad(
-            add(start, scale(along, -i)),
-            add(start, scale(along, i)),
-            add(end, scale(along, i)),
-            add(end, scale(along, -i)),
-          );
-        }
-      }
-    }
-  }
-
-  // Eight corner facets, each a triangle between three neighbouring face corners.
-  for (const sx of [-1, 1]) {
-    for (const sy of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        tri(
-          add(add(scale(X, sx * h), scale(Y, sy * i)), scale(Z, sz * i)),
-          add(add(scale(X, sx * i), scale(Y, sy * h)), scale(Z, sz * i)),
-          add(add(scale(X, sx * i), scale(Y, sy * i)), scale(Z, sz * h)),
-        );
-      }
-    }
-  }
-
-  const positions = new Float32Array(corners.length * 3);
-  for (let n = 0; n < corners.length; n += 1) {
-    positions[n * 3] = corners[n][0];
-    positions[n * 3 + 1] = corners[n][1];
-    positions[n * 3 + 2] = corners[n][2];
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.computeVertexNormals();
-  geometry.computeBoundingSphere();
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: radius * 0.22,
+    bevelEnabled: true,
+    bevelThickness: radius * 0.1,
+    bevelSize: radius * 0.08,
+    bevelSegments: 1,
+    curveSegments: 6,
+  });
+  geometry.center();
+  geometry.rotateX(-Math.PI / 2);
   return geometry;
 }
 
-/** A flat beveled plate, used for the lighter cap that sits on a grass or snow block's face. */
-export function chamferPlate(bevel = 0.05) {
-  return chamferCube(bevel);
-}
-
-/** A small octahedron for the sky-crystals. */
-export function crystalGeometry(radius = 0.44) {
-  return new THREE.OctahedronGeometry(radius, 0);
+/** A tapered spire, used for pagoda finials and the tallest cedars. */
+export function spireGeometry(height = 3, radius = 0.5) {
+  return new THREE.ConeGeometry(radius, height, 4, 1, false).translate(0, height * 0.5, 0);
 }

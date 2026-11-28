@@ -1,16 +1,17 @@
-// The HUD and the overlay are plain DOM over the canvas: the goal, score, vitality, hotbar and the
-// title / lost / won screens.
+// The flat layer above the canvas: petal tally, spirit, the hotbar and the overlays. Real DOM, so
+// the text stays sharp at any size.
 
 import { HOTBAR, START_STOCK, TITLE } from './config.js';
 import { defOf, idOf } from './blocks.js';
 
-const hex = (value) => `#${value.toString(16).padStart(6, '0')}`;
+const swatchCss = (n) => `#${n.toString(16).padStart(6, '0')}`;
+const INTRO = 'Carry nine petals to the pagoda bell.';
 
 export function createHud() {
   const byId = (id) => document.getElementById(id);
   const els = {
-    crystalCount: byId('crystal-count'),
-    crystalGoal: byId('crystal-goal'),
+    petalCount: byId('petal-count'),
+    petalGoal: byId('petal-goal'),
     goalLine: byId('goal-line'),
     score: byId('score'),
     placed: byId('placed'),
@@ -30,90 +31,116 @@ export function createHud() {
   const slots = HOTBAR.map((name, index) => {
     const id = idOf(name);
     const def = defOf(id);
-    const slot = document.createElement('div');
-    slot.className = 'slot';
-    slot.innerHTML = `
-      <div class="swatch" style="background:${hex(def.color)}"></div>
-      <div class="label">${def.label || def.name}</div>
-      <div class="count">${START_STOCK}</div>
-    `;
-    slot.dataset.index = String(index + 1);
-    els.hotbar.appendChild(slot);
-    return { slot, count: slot.querySelector('.count'), id };
+    const cell = document.createElement('div');
+    cell.className = 'slot';
+    cell.dataset.index = String(index + 1);
+
+    const tint = document.createElement('div');
+    tint.className = 'swatch';
+    tint.style.background = swatchCss(def.color);
+
+    const caption = document.createElement('div');
+    caption.className = 'label';
+    caption.textContent = def.label || def.name;
+
+    const count = document.createElement('div');
+    count.className = 'count';
+    count.textContent = String(START_STOCK);
+
+    cell.append(tint, caption, count);
+    els.hotbar.appendChild(cell);
+    return { cell, count, id };
   });
 
-  let bannerTimer = 0;
+  let bannerClock = 0;
+
+  const vitalityTint = (hp) => {
+    if (hp > 55) return 'linear-gradient(90deg, #d46686, #f2b9c9)';
+    if (hp > 25) return 'linear-gradient(90deg, #b64a63, #e290a6)';
+    return 'linear-gradient(90deg, #8f2f45, #cf6a80)';
+  };
 
   return {
     els,
     slots,
+
     setMode(mode) {
       els.body.dataset.mode = mode;
     },
+
     setSelected(index) {
-      slots.forEach((entry, i) => entry.slot.classList.toggle('on', i === index));
+      slots.forEach((entry, i) => entry.cell.classList.toggle('on', i === index));
     },
+
     update(state) {
-      els.crystalCount.textContent = String(state.crystals);
-      els.crystalGoal.textContent = `/ ${state.goal}`;
+      els.petalCount.textContent = String(state.petals);
+      els.petalGoal.textContent = `/ ${state.goal}`;
       els.score.textContent = String(state.score);
       els.placed.textContent = String(state.placed);
-      const health = Math.max(0, Math.round(state.health));
-      els.healthFill.style.width = `${health}%`;
-      els.healthLabel.textContent = `${health} / 100`;
-      els.healthFill.style.background = health > 55
-        ? 'linear-gradient(90deg, #ff8a5c, #ffd479)'
-        : health > 25
-          ? 'linear-gradient(90deg, #ff6a4d, #ffab5e)'
-          : 'linear-gradient(90deg, #ff4d4d, #ff7a6a)';
-      els.goalLine.textContent = state.crystals >= state.goal
-        ? 'Every crystal sings — the isles hold steady.'
-        : state.crystals === 0
-          ? 'Gather every crystal, then ride the sky home.'
-          : `${state.goal - state.crystals} sky-crystals still adrift.`;
-      slots.forEach((entry, i) => {
-        const count = state.inventory.get(entry.id) ?? 0;
-        entry.count.textContent = String(count);
-        entry.slot.style.opacity = count > 0 ? '1' : '0.45';
-        entry.slot.classList.toggle('on', i === state.slot);
-      });
+
+      const hp = Math.max(0, Math.round(state.health));
+      els.healthFill.style.width = `${hp}%`;
+      els.healthFill.style.background = vitalityTint(hp);
+      els.healthLabel.textContent = `${hp} / 100`;
+
+      if (state.petals >= state.goal) {
+        els.goalLine.textContent = 'The bell is ringing — climb the last steps.';
+      } else if (state.petals === 0) {
+        els.goalLine.textContent = INTRO;
+      } else {
+        els.goalLine.textContent = `${state.goal - state.petals} petals still adrift.`;
+      }
+
+      for (let i = 0; i < slots.length; i += 1) {
+        const entry = slots[i];
+        const left = state.inventory.get(entry.id) ?? 0;
+        entry.count.textContent = String(left);
+        entry.cell.style.opacity = left > 0 ? '1' : '0.42';
+        entry.cell.classList.toggle('on', i === state.slot);
+      }
     },
+
     banner(text, seconds = 1.8) {
       els.banner.textContent = text;
       els.banner.classList.add('show');
-      bannerTimer = seconds;
+      bannerClock = seconds;
     },
+
     tick(dt) {
-      if (bannerTimer > 0) {
-        bannerTimer -= dt;
-        if (bannerTimer <= 0) els.banner.classList.remove('show');
-      }
+      if (bannerClock <= 0) return;
+      bannerClock -= dt;
+      if (bannerClock <= 0) els.banner.classList.remove('show');
     },
+
     showOverlay(kind, info = {}) {
-      const { overlay } = els;
-      overlay.hidden = false;
+      els.overlay.hidden = false;
       els.body.dataset.mode = kind;
+
       if (kind === 'title') {
         els.overlayTitle.textContent = TITLE;
         els.overlayTitle.classList.remove('end');
         els.overlayTagline.innerHTML = info.tagline
-          ?? 'Nine sky-crystals hang beneath a broken archipelago. <em>Flip your gravity</em>, fall up, and walk the underside of the world.';
+          ?? 'A floating shrine island of red pagodas, stepped green hills and cherry blossom. <em>Turn gravity over</em>, walk beneath the cliffs, and carry nine petals back to the bell.';
         els.overlayKeys.hidden = false;
-        els.overlayButton.textContent = 'Enter the isles';
-        els.overlayMeta.textContent = 'Collect 9 · don\'t fall into the deep';
+        els.overlayButton.textContent = 'Climb the path';
+        els.overlayMeta.textContent = 'Nine petals · the clouds are not a floor';
         return;
       }
+
       if (kind === 'won') {
-        els.overlayTitle.textContent = 'Isles Steady';
-        els.overlayTagline.innerHTML = 'All nine sky-crystals are yours, and the archipelago holds its breath.';
+        els.overlayTitle.textContent = 'The Bell Answers';
+        els.overlayTitle.classList.add('end');
+        els.overlayTagline.innerHTML = 'One last petal settles on the bell, and the whole hollow rings. Sakura Hollow lets you go.';
       } else {
-        els.overlayTitle.textContent = 'The Deep Takes You';
-        els.overlayTagline.innerHTML = info.reason ?? 'You slipped past the last island into the dark below.';
+        els.overlayTitle.textContent = 'Lost in the Clouds';
+        els.overlayTitle.classList.add('end');
+        els.overlayTagline.innerHTML = info.reason ?? 'The wind took you under the cloud sea.';
       }
       els.overlayKeys.hidden = true;
-      els.overlayButton.textContent = 'Restart the isles';
+      els.overlayButton.textContent = 'Return to the path';
       els.overlayMeta.textContent = info.summary ?? '';
     },
+
     hideOverlay() {
       els.overlay.hidden = true;
     },
