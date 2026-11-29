@@ -1,8 +1,8 @@
 # Sakura Hollow
 
-[![competition](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/c/make-minecraft-01)
-[![rank](https://make.fun/badge/saifulsidik801-ship-it/make-minecraft-01-entry/rank.svg)](https://make.fun/c/make-minecraft-01)
-[![reward](https://make.fun/badge/saifulsidik801-ship-it/make-minecraft-01-entry/reward.svg)](https://make.fun/c/make-minecraft-01)
+[![make.fun · make-minecraft-01](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![rank](https://make.fun/badge/make-minecraft-01/saifulsidik801-ship-it/make-minecraft-01-entry/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
+[![reward](https://make.fun/badge/make-minecraft-01/saifulsidik801-ship-it/make-minecraft-01-entry/reward.svg)](https://make.fun/bounty/make-minecraft-01?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 
 A Three.js voxel sandbox set in a floating Japanese village in the sky.
 Terraced green hills, grey stone cliffs, pink sakura groves, red-roofed
