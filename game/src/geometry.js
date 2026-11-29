@@ -1,86 +1,53 @@
-// Geometry the world and the pickups share. Only the leaves use rounded caps; every other shape is
-// the plain unit cube so instances merge into a handful of draw calls.
+// geometry.js — voxel geometry helpers for the world view.
+// The world is drawn with instanced meshes, so these are small shared
+// geometries: one unit cube for solid blocks, a thin cap slab for the coloured
+// top face of grass / roofs / blossom, and a crossed pair of quads for the
+// little flowers that grow on the grass.
 
 import * as THREE from '../vendor/three.module.min.js';
 
-const UNIT = 1;
+// Unit cube centred on the origin; the world view scales and positions it
+// per instance, so one geometry serves every solid block.
+export const CUBE = new THREE.BoxGeometry(1, 1, 1);
 
-/** One cube, placed at a cell centre by the instanced renderer. */
-export const CUBE = new THREE.BoxGeometry(UNIT, UNIT, UNIT);
-
-/** A squat cube for the top plate of a block that catches the sky. */
+// The cap is drawn as a separate thin instance sitting on the block's top
+// (or bottom, when the block hangs upside-down under an island). The world
+// view already scales it to 0.12 thick, so the geometry itself is a unit
+// cube inset by a hair (0.98) so the cap reads as a distinct top face
+// rather than a second skin over the whole block.
 export function capGeometry() {
-  return new THREE.BoxGeometry(UNIT * 0.9, UNIT * 0.12, UNIT * 0.9);
+  return new THREE.BoxGeometry(0.98, 1, 0.98);
 }
 
-/** Two crossed quads for flowers, grass tufts and hanging petals. */
-export function crossGeometry(width = 0.9, height = 0.9) {
-  const a = new THREE.PlaneGeometry(width, height);
-  a.translate(0, height * 0.5 - 0.5, 0);
-  const b = a.clone();
-  b.rotateY(Math.PI / 2);
-  const merged = new THREE.BufferGeometry();
-  const posA = a.getAttribute('position');
-  const posB = b.getAttribute('position');
-  const uvA = a.getAttribute('uv');
-  const uvB = b.getAttribute('uv');
-  const normalA = a.getAttribute('normal');
-  const normalB = b.getAttribute('normal');
-
-  const position = new Float32Array(posA.count * 3 + posB.count * 3);
-  position.set(posA.array, 0);
-  position.set(posB.array, posA.count * 3);
-  const uv = new Float32Array(uvA.count * 2 + uvB.count * 2);
-  uv.set(uvA.array, 0);
-  uv.set(uvB.array, uvA.count * 2);
-  const normal = new Float32Array(normalA.count * 3 + normalB.count * 3);
-  normal.set(normalA.array, 0);
-  normal.set(normalB.array, normalA.count * 3);
-
-  const indexA = a.getIndex();
-  const indexB = b.getIndex();
-  const offset = posA.count;
-  const index = new Uint16Array(indexA.count + indexB.count);
-  for (let i = 0; i < indexA.count; i += 1) index[i] = indexA.getX(i);
-  for (let i = 0; i < indexB.count; i += 1) index[offset + i] = indexB.getX(i) + offset;
-
-  merged.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  merged.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-  merged.setIndex(new THREE.BufferAttribute(index, 1));
-  a.dispose();
-  b.dispose();
-  return merged;
+// Two crossed vertical quads, width w and height h, centred on the origin
+// with their base at y = 0. Used for flowerYellow / flowerWhite.
+export function crossGeometry(w = 0.92, h = 0.92) {
+  const geo = new THREE.BufferGeometry();
+  const hw = w / 2;
+  const positions = new Float32Array([
+    // quad A (facing +z)
+    -hw, 0, 0, hw, 0, 0, hw, h, 0,
+    -hw, 0, 0, hw, h, 0, -hw, h, 0,
+    // quad B (facing +x)
+    0, 0, -hw, 0, 0, hw, 0, h, hw,
+    0, 0, -hw, 0, h, hw, 0, h, -hw,
+  ]);
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  // A simple planar UV so a texture could be applied later; the colour
+  // comes from the instance colour today.
+  const uvs = new Float32Array([
+    0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1,
+    0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1,
+  ]);
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
 }
 
-/** The glowing five-lobed petal carried back to the pagoda. */
-export function petalGeometry(radius = 0.56) {
-  const shape = new THREE.Shape();
-  const lobes = 5;
-  for (let i = 0; i <= 96; i += 1) {
-    const turn = (i / 96) * Math.PI * 2;
-    // Five soft lobes, pinched at the centre so it reads as a blossom from every side.
-    const wave = 0.72 + 0.28 * Math.cos(turn * lobes);
-    const r = radius * wave;
-    const x = Math.cos(turn) * r;
-    const y = Math.sin(turn) * r;
-    if (i === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
-  }
-  const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth: radius * 0.22,
-    bevelEnabled: true,
-    bevelThickness: radius * 0.1,
-    bevelSize: radius * 0.08,
-    bevelSegments: 1,
-    curveSegments: 6,
-  });
-  geometry.center();
-  geometry.rotateX(-Math.PI / 2);
-  return geometry;
-}
-
-/** A tapered spire, used for pagoda finials and the tallest cedars. */
-export function spireGeometry(height = 3, radius = 0.5) {
-  return new THREE.ConeGeometry(radius, height, 4, 1, false).translate(0, height * 0.5, 0);
+// A flat square lying in the XZ plane, for ground decals (petal drifts,
+// shadow blobs). Not used by the world view today, kept for the HUD/shots.
+export function flatGeometry(w = 1, d = 1) {
+  const geo = new THREE.PlaneGeometry(w, d);
+  geo.rotateX(-Math.PI / 2);
+  return geo;
 }

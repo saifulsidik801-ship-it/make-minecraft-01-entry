@@ -1,267 +1,236 @@
-// The small life of the island: cherry petals on the wind, butterflies over the flower beds, pale
-// pollen motes, and the chips thrown when a block breaks or a petal is gathered.
-
 import * as THREE from '../vendor/three.module.min.js';
 import { createRandom } from './random.js';
 
-const PETAL_COUNT = 140;
-const POLLEN_COUNT = 40;
-const BOUNDS = { rx: 46, rz: 38, cz: -2 };
-
-const petalMatrix = new THREE.Matrix4();
-const petalQuat = new THREE.Quaternion();
-const petalEuler = new THREE.Euler();
-const petalPos = new THREE.Vector3();
-const petalScale = new THREE.Vector3(1, 1, 1);
-
 export function createPetals(scene, seed = 3) {
-  const rnd = createRandom(seed * 7 + 13);
-  const geometry = new THREE.PlaneGeometry(0.26, 0.17);
-  const material = new THREE.MeshStandardMaterial({
+  const rnd = createRandom(seed);
+  const geo = new THREE.PlaneGeometry(0.26, 0.17);
+  const mat = new THREE.MeshStandardMaterial({
     color: 0xffd9e4,
-    emissive: 0xf7a6bd,
-    emissiveIntensity: 0.22,
-    roughness: 0.9,
-    side: THREE.DoubleSide,
+    emissive: 0xffd9e4,
+    emissiveIntensity: 0.15,
     transparent: true,
     opacity: 0.95,
+    side: THREE.DoubleSide,
   });
-  const mesh = new THREE.InstancedMesh(geometry, material, PETAL_COUNT);
-  mesh.frustumCulled = false;
+  const mesh = new THREE.InstancedMesh(geo, mat, 140);
   mesh.name = 'petals';
-  scene.add(mesh);
-
-  const flakes = [];
-  const palette = [0xffdbe6, 0xf9c3d4, 0xf3b0c5, 0xffe9f0];
-  for (let i = 0; i < PETAL_COUNT; i += 1) {
-    flakes.push({
-      x: rnd.range(-BOUNDS.rx, BOUNDS.rx),
-      y: rnd.range(0, 58),
-      z: BOUNDS.cz + rnd.range(-BOUNDS.rz, BOUNDS.rz),
-      fall: rnd.range(0.7, 1.9),
-      sway: rnd.range(0.5, 1.6),
-      phase: rnd.range(0, Math.PI * 2),
-      spin: rnd.range(0.5, 2.4),
-    });
-    mesh.setColorAt(i, new THREE.Color(palette[i % palette.length]));
-  }
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-
+  mesh.frustumCulled = false; // petals drift across the whole scene
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const dummy = new THREE.Object3D();
+  const petals = [];
+  const shades = [0xffd9e4, 0xffc0d4, 0xffe8f0, 0xffb0c8];
+  for (let i = 0; i < 140; i++) {
+    const p = {
+      x: rnd.range(-46, 46),
+      y: rnd.range(0, 58),
+      z: rnd.range(-40, 36),
+      vy: rnd.range(0.7, 1.9),
+      sway: rnd.range(0.5, 1.6),
+      phase: rnd() * Math.PI * 2,
+      spin: rnd.range(0.5, 2.4),
+    };
+    p.shade = shades[Math.floor(rnd() * shades.length)];
+    petals.push(p);
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    mesh.setColorAt(i, new THREE.Color(p.shade));
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  scene.add(mesh);
   let clock = 0;
-  const writeAll = () => {
-    for (let i = 0; i < PETAL_COUNT; i += 1) {
-      const p = flakes[i];
-      petalPos.set(p.x + Math.sin(clock * p.sway + p.phase) * 0.9, p.y, p.z + Math.cos(clock * p.sway * 0.8 + p.phase) * 0.7);
-      petalEuler.set(clock * p.spin + p.phase, p.phase, clock * p.spin * 0.7);
-      petalQuat.setFromEuler(petalEuler);
-      petalMatrix.compose(petalPos, petalQuat, petalScale);
-      mesh.setMatrixAt(i, petalMatrix);
+  const update = (dt) => {
+    clock += dt;
+    for (let i = 0; i < 140; i++) {
+      const p = petals[i];
+      p.y -= p.vy * dt;
+      p.x += Math.sin(clock * p.sway + p.phase) * 0.4 * dt;
+      p.z += Math.cos(clock * p.sway * 0.7 + p.phase) * 0.3 * dt;
+      if (p.y < 2) {
+        p.y = 52 + (i % 9);
+        p.x = rnd.range(-46, 46);
+        p.z = rnd.range(-40, 36);
+      }
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(clock * p.spin * 0.3, clock * p.spin, clock * p.spin * 0.5);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
     }
     mesh.instanceMatrix.needsUpdate = true;
   };
-  writeAll();
-
-  return {
-    mesh,
-    update(dt) {
-      clock += dt;
-      for (let i = 0; i < PETAL_COUNT; i += 1) {
-        const p = flakes[i];
-        p.y -= p.fall * dt;
-        p.x += Math.sin(clock * 0.3 + p.phase) * dt * 0.35;
-        if (p.y < 2) {
-          p.y = 52 + (i % 9);
-          p.x = rnd.range(-BOUNDS.rx, BOUNDS.rx);
-          p.z = BOUNDS.cz + rnd.range(-BOUNDS.rz, BOUNDS.rz);
-        }
-      }
-      writeAll();
-    },
-  };
+  return { mesh, update };
 }
 
 export function createButterflies(scene, seed = 9) {
-  const rnd = createRandom(seed * 11 + 5);
+  const rnd = createRandom(seed);
   const group = new THREE.Group();
   group.name = 'butterflies';
-  scene.add(group);
-
-  const wingGeometry = new THREE.PlaneGeometry(0.62, 0.5);
-  const bodyGeometry = new THREE.BoxGeometry(0.09, 0.09, 0.5);
-  const colors = [0xfff3d0, 0xffc9d8, 0xcfe6ff, 0xffe08a];
-  const flock = [];
-
-  for (let i = 0; i < 9; i += 1) {
-    const colour = colors[i % colors.length];
-    const wingMaterial = new THREE.MeshStandardMaterial({
-      color: colour, emissive: colour, emissiveIntensity: 0.18,
-      roughness: 0.8, side: THREE.DoubleSide,
+  const colours = [0xfff0a0, 0xffd9e4, 0xdfeeff, 0xffc870];
+  const butterflies = [];
+  for (let i = 0; i < 9; i++) {
+    const b = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.05, 0.2),
+      new THREE.MeshStandardMaterial({ color: 0x2a1a1a })
+    );
+    b.add(body);
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: colours[i % colours.length],
+      emissive: colours[i % colours.length],
+      emissiveIntensity: 0.18,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
     });
-    const bodyMaterial = new THREE.MeshStandardMaterial({ color: 0x4a3a33, roughness: 0.9 });
-    const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
-    const left = new THREE.Mesh(wingGeometry, wingMaterial);
-    const right = new THREE.Mesh(wingGeometry, wingMaterial);
-    left.position.x = -0.3;
-    right.position.x = 0.3;
-    left.rotation.y = -0.32;
-    right.rotation.y = 0.32;
-
-    const fly = new THREE.Group();
-    fly.add(body, left, right);
-    fly.scale.setScalar(rnd.range(0.8, 1.25));
-    group.add(fly);
-
-    const anchorX = rnd.range(-26, 26);
-    const anchorZ = rnd.range(-20, 20);
-    const anchorY = rnd.range(30, 40);
-    flock.push({
-      fly, left, right,
-      anchorX, anchorY, anchorZ,
-      orbit: rnd.range(2.2, 6.5),
+    const w1 = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 0.25), wingMat);
+    w1.position.set(0.18, 0, 0);
+    w1.rotation.y = 0.32;
+    const w2 = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 0.25), wingMat);
+    w2.position.set(-0.18, 0, 0);
+    w2.rotation.y = -0.32;
+    b.add(w1, w2);
+    const sc = rnd.range(0.8, 1.25);
+    b.scale.setScalar(sc);
+    const anchor = new THREE.Vector3(rnd.range(-26, 26), rnd.range(30, 40), rnd.range(-20, 20));
+    const orb = {
+      anchor,
+      radius: rnd.range(2.2, 6.5),
       speed: rnd.range(0.4, 0.9),
-      phase: rnd.range(0, Math.PI * 2),
+      phase: rnd() * Math.PI * 2,
       flap: rnd.range(7, 11),
-    });
+      w1,
+      w2,
+      group: b,
+      angle: rnd() * Math.PI * 2,
+    };
+    butterflies.push(orb);
+    group.add(b);
   }
-
+  scene.add(group);
   let clock = 0;
-  return {
-    group,
-    update(dt) {
-      clock += dt;
-      for (const b of flock) {
-        const turn = clock * b.speed + b.phase;
-        b.fly.position.set(
-          b.anchorX + Math.cos(turn) * b.orbit,
-          b.anchorY + Math.sin(turn * 1.7) * 1.1,
-          b.anchorZ + Math.sin(turn * 0.8) * b.orbit,
-        );
-        b.fly.rotation.y = -turn + Math.PI / 2;
-        const beat = Math.sin(clock * b.flap + b.phase) * 0.55;
-        b.left.rotation.y = -0.32 - beat;
-        b.right.rotation.y = 0.32 + beat;
-      }
-    },
+  const update = (dt) => {
+    clock += dt;
+    for (const b of butterflies) {
+      b.angle += b.speed * dt;
+      const x = b.anchor.x + Math.cos(b.angle + b.phase) * b.radius;
+      const z = b.anchor.z + Math.sin(b.angle + b.phase) * b.radius;
+      const y = b.anchor.y + Math.sin(clock * b.speed * 2 + b.phase) * 0.6;
+      b.group.position.set(x, y, z);
+      const dx = -Math.sin(b.angle + b.phase) * b.radius;
+      const dz = Math.cos(b.angle + b.phase) * b.radius;
+      b.group.rotation.y = Math.atan2(dx, dz);
+      const flap = Math.sin(clock * b.flap + b.phase) * 0.55;
+      b.w1.rotation.y = 0.32 + flap;
+      b.w2.rotation.y = -0.32 - flap;
+    }
   };
+  return { group, update };
 }
 
 export function createPollen(scene, seed = 21) {
-  const rnd = createRandom(seed * 3 + 2);
+  const rnd = createRandom(seed);
   const canvas = document.createElement('canvas');
   canvas.width = 32;
   canvas.height = 32;
   const ctx = canvas.getContext('2d');
-  const glow = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
-  glow.addColorStop(0, 'rgba(255,255,238,1)');
-  glow.addColorStop(0.35, 'rgba(255,246,210,0.7)');
-  glow.addColorStop(1, 'rgba(255,246,210,0)');
-  ctx.fillStyle = glow;
+  const grad = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  grad.addColorStop(0, 'rgba(255,246,214,1)');
+  grad.addColorStop(1, 'rgba(255,246,214,0)');
+  ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 32, 32);
-  const sprite = new THREE.CanvasTexture(canvas);
-  sprite.colorSpace = THREE.SRGBColorSpace;
-
-  const geometry = new THREE.BufferGeometry();
-  const positions = new Float32Array(POLLEN_COUNT * 3);
-  const seeds = [];
-  for (let i = 0; i < POLLEN_COUNT; i += 1) {
-    const a = rnd.range(0, Math.PI * 2);
-    const rad = Math.sqrt(rnd.range(0.05, 0.8));
-    const x = Math.cos(a) * rad * BOUNDS.rx;
-    const z = BOUNDS.cz + Math.sin(a) * rad * BOUNDS.rz;
+  const tex = new THREE.CanvasTexture(canvas);
+  const geo = new THREE.BufferGeometry();
+  const positions = new Float32Array(40 * 3);
+  const homes = [];
+  const bound = 46;
+  for (let i = 0; i < 40; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const r = rnd() * bound * 0.8;
+    const x = Math.cos(ang) * r;
+    const z = Math.sin(ang) * r;
     const y = rnd.range(27, 42);
     positions[i * 3] = x;
     positions[i * 3 + 1] = y;
     positions[i * 3 + 2] = z;
-    seeds.push({ x, y, z, phase: rnd.range(0, Math.PI * 2), speed: rnd.range(0.25, 0.7) });
+    homes.push({ x, y, z, phase: rnd() * Math.PI * 2, speed: rnd.range(0.3, 0.8) });
   }
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const material = new THREE.PointsMaterial({
-    size: 0.5, map: sprite, transparent: true, depthWrite: false,
-    blending: THREE.AdditiveBlending, color: 0xfff6d6, opacity: 0.8,
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = new THREE.PointsMaterial({
+    size: 0.5,
+    map: tex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    opacity: 0.8,
+    color: 0xfff6d6,
+    depthWrite: false,
+    sizeAttenuation: true,
   });
-  const points = new THREE.Points(geometry, material);
+  const points = new THREE.Points(geo, mat);
   points.name = 'pollen';
   points.frustumCulled = false;
   scene.add(points);
-
   let clock = 0;
-  return {
-    points,
-    update(dt) {
-      clock += dt;
-      const attr = geometry.getAttribute('position');
-      for (let i = 0; i < POLLEN_COUNT; i += 1) {
-        const s = seeds[i];
-        attr.setXYZ(
-          i,
-          s.x + Math.sin(clock * s.speed + s.phase) * 1.4,
-          s.y + Math.sin(clock * s.speed * 1.4 + s.phase) * 0.7,
-          s.z + Math.cos(clock * s.speed * 0.8 + s.phase) * 1.4,
-        );
-      }
-      attr.needsUpdate = true;
-    },
+  const update = (dt) => {
+    clock += dt;
+    const pos = geo.attributes.position.array;
+    for (let i = 0; i < 40; i++) {
+      const h = homes[i];
+      pos[i * 3] = h.x + Math.sin(clock * h.speed + h.phase) * 1.4;
+      pos[i * 3 + 1] = h.y + Math.sin(clock * h.speed * 0.7 + h.phase) * 0.7;
+      pos[i * 3 + 2] = h.z + Math.cos(clock * h.speed + h.phase) * 1.4;
+    }
+    geo.attributes.position.needsUpdate = true;
   };
+  return { points, update };
 }
 
-/* ------------------------------------------------------------------ break bursts */
-
 export function createBursts(scene) {
-  const geometry = new THREE.BoxGeometry(0.2, 0.2, 0.2);
-  const live = [];
-  const colours = new Map();
-
-  const materialFor = (colour) => {
-    if (!colours.has(colour)) {
-      colours.set(colour, new THREE.MeshStandardMaterial({
-        color: colour, roughness: 0.75, emissive: colour, emissiveIntensity: 0.16,
-      }));
+  const bursts = [];
+  const matCache = new Map();
+  function matFor(colour) {
+    if (!matCache.has(colour)) matCache.set(colour, new THREE.MeshStandardMaterial({ color: colour }));
+    return matCache.get(colour);
+  }
+  const geo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+  const spawn = (x, y, z, colour, gravityDir = 1, count = 8) => {
+    const g = new THREE.Group();
+    const chips = [];
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(geo, matFor(colour));
+      mesh.position.set(x, y, z);
+      const vx = (Math.random() - 0.5) * 5.5;
+      const vy = Math.random() * 3.6;
+      const vz = (Math.random() - 0.5) * 5.5;
+      const spin = new THREE.Vector3(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      chips.push({ mesh, vx, vy, vz, spin, life: 0 });
+      g.add(mesh);
     }
-    return colours.get(colour);
+    scene.add(g);
+    bursts.push({ group: g, chips, gravityDir, life: 0 });
+    while (bursts.length > 8) {
+      const old = bursts.shift();
+      scene.remove(old.group);
+    }
   };
-
-  return {
-    spawn(x, y, z, colour, gravityDir = 1, count = 8) {
-      const group = new THREE.Group();
-      scene.add(group);
-      const chips = [];
-      for (let i = 0; i < count; i += 1) {
-        const chip = new THREE.Mesh(geometry, materialFor(colour));
-        chip.position.set(x, y, z);
-        chip.scale.setScalar(0.6 + Math.random() * 0.9);
-        group.add(chip);
-        chips.push({
-          mesh: chip,
-          vx: (Math.random() - 0.5) * 5.5,
-          vy: (Math.random() - 0.15) * 4.2,
-          vz: (Math.random() - 0.5) * 5.5,
-          spin: (Math.random() - 0.5) * 9,
-        });
+  const update = (dt) => {
+    for (let b = bursts.length - 1; b >= 0; b--) {
+      const burst = bursts[b];
+      burst.life += dt;
+      for (const c of burst.chips) {
+        c.vy -= 16 * burst.gravityDir * dt;
+        c.mesh.position.x += c.vx * dt;
+        c.mesh.position.y += c.vy * dt;
+        c.mesh.position.z += c.vz * dt;
+        c.mesh.rotation.x += c.spin.x * dt;
+        c.mesh.rotation.y += c.spin.y * dt;
+        c.mesh.rotation.z += c.spin.z * dt;
       }
-      live.push({ group, chips, age: 0, life: 0.85, gravityDir });
-      if (live.length > 8) {
-        const oldest = live.shift();
-        oldest.group.removeFromParent();
+      if (burst.life >= 0.85) {
+        scene.remove(burst.group);
+        bursts.splice(b, 1);
       }
-    },
-    update(dt) {
-      for (let i = live.length - 1; i >= 0; i -= 1) {
-        const burst = live[i];
-        burst.age += dt;
-        for (const chip of burst.chips) {
-          chip.vy -= 16 * burst.gravityDir * dt;
-          chip.mesh.position.x += chip.vx * dt;
-          chip.mesh.position.y += chip.vy * dt;
-          chip.mesh.position.z += chip.vz * dt;
-          chip.mesh.rotation.x += chip.spin * dt;
-          chip.mesh.rotation.y += chip.spin * 0.7 * dt;
-        }
-        if (burst.age > burst.life) {
-          burst.group.removeFromParent();
-          live.splice(i, 1);
-        }
-      }
-    },
+    }
   };
+  return { spawn, update };
 }

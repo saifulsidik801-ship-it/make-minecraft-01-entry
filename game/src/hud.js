@@ -1,148 +1,138 @@
-// The flat layer above the canvas: petal tally, spirit, the hotbar and the overlays. Real DOM, so
-// the text stays sharp at any size.
+// hud.js — the DOM overlay for Sakura Hollow.
+// The 3D world is Three.js; everything the player reads (crystals, score,
+// blocks placed, hotbar, prompts, title card) is plain DOM on top of the
+// canvas so it stays crisp at any resolution and costs nothing to render.
 
-import { HOTBAR, START_STOCK, TITLE } from './config.js';
-import { defOf, idOf } from './blocks.js';
+import { HOTBAR, TITLE, GOAL_PETALS } from './config.js';
+import { cssColor, idOf, nameOf } from './blocks.js';
 
-const swatchCss = (n) => `#${n.toString(16).padStart(6, '0')}`;
-const INTRO = 'Carry nine petals to the pagoda bell.';
+export function createHud(root) {
+  const el = document.createElement('div');
+  el.id = 'hud';
+  el.innerHTML = `
+    <div id="hud-top">
+      <div id="hud-crystals" class="hud-pill">🌸 SKY-CRYSTALS <b>0/${GOAL_PETALS}</b></div>
+      <div id="hud-score" class="hud-pill">SCORE <b>0</b></div>
+      <div id="hud-blocks" class="hud-pill">BLOCKS <b>0</b></div>
+    </div>
+    <div id="hud-crosshair">+</div>
+    <div id="hud-prompt"></div>
+    <div id="hud-toast"></div>
+    <div id="hud-hotbar"></div>
+    <div id="hud-help">WASD walk &nbsp;·&nbsp; Mouse look &nbsp;·&nbsp; LMB break &nbsp;·&nbsp; RMB place &nbsp;·&nbsp; Space jump &nbsp;·&nbsp; F / G flip gravity &nbsp;·&nbsp; V camera &nbsp;·&nbsp; 1–7 blocks &nbsp;·&nbsp; R restart</div>
+    <div id="hud-title">
+      <div id="hud-title-main">${TITLE}</div>
+      <div id="hud-title-sub">a floating sakura village · flip the sky · gather 9 sky-crystals</div>
+      <div id="hud-title-cta">click to play</div>
+    </div>
+    <div id="hud-banner"></div>
+  `;
+  root.appendChild(el);
 
-export function createHud() {
-  const byId = (id) => document.getElementById(id);
-  const els = {
-    petalCount: byId('petal-count'),
-    petalGoal: byId('petal-goal'),
-    goalLine: byId('goal-line'),
-    score: byId('score'),
-    placed: byId('placed'),
-    healthFill: byId('health-fill'),
-    healthLabel: byId('health-label'),
-    hotbar: byId('hotbar'),
-    banner: byId('banner'),
-    overlay: byId('overlay'),
-    overlayTitle: byId('overlay-title'),
-    overlayTagline: byId('overlay-tagline'),
-    overlayKeys: byId('overlay-keys'),
-    overlayButton: byId('overlay-button'),
-    overlayMeta: byId('overlay-meta'),
-    body: document.body,
-  };
+  const crystalsEl = el.querySelector('#hud-crystals');
+  const scoreEl = el.querySelector('#hud-score');
+  const blocksEl = el.querySelector('#hud-blocks');
+  const promptEl = el.querySelector('#hud-prompt');
+  const toastEl = el.querySelector('#hud-toast');
+  const hotbarEl = el.querySelector('#hud-hotbar');
+  const titleEl = el.querySelector('#hud-title');
+  const bannerEl = el.querySelector('#hud-banner');
+  const crosshairEl = el.querySelector('#hud-crosshair');
+  const helpEl = el.querySelector('#hud-help');
 
-  const slots = HOTBAR.map((name, index) => {
+  const hotbarSlots = [];
+  HOTBAR.forEach((name, i) => {
     const id = idOf(name);
-    const def = defOf(id);
-    const cell = document.createElement('div');
-    cell.className = 'slot';
-    cell.dataset.index = String(index + 1);
-
-    const tint = document.createElement('div');
-    tint.className = 'swatch';
-    tint.style.background = swatchCss(def.color);
-
-    const caption = document.createElement('div');
-    caption.className = 'label';
-    caption.textContent = def.label || def.name;
-
-    const count = document.createElement('div');
-    count.className = 'count';
-    count.textContent = String(START_STOCK);
-
-    cell.append(tint, caption, count);
-    els.hotbar.appendChild(cell);
-    return { cell, count, id };
+    const slot = document.createElement('div');
+    slot.className = 'hud-slot' + (i === 0 ? ' active' : '');
+    slot.innerHTML = `<span class="hud-swatch" style="background:${cssColor(id)}"></span><span class="hud-key">${i + 1}</span><span class="hud-name">${nameOf(id)}</span><span class="hud-count"></span>`;
+    hotbarEl.appendChild(slot);
+    hotbarSlots.push(slot);
   });
 
-  let bannerClock = 0;
+  let toastTimer = null;
+  let bannerTimer = null;
 
-  const vitalityTint = (hp) => {
-    if (hp > 55) return 'linear-gradient(90deg, #d46686, #f2b9c9)';
-    if (hp > 25) return 'linear-gradient(90deg, #b64a63, #e290a6)';
-    return 'linear-gradient(90deg, #8f2f45, #cf6a80)';
-  };
+  function setCrystals(n) {
+    crystalsEl.innerHTML = `🌸 SKY-CRYSTALS <b>${n}/${GOAL_PETALS}</b>`;
+    crystalsEl.classList.toggle('done', n >= GOAL_PETALS);
+  }
+
+  function setScore(n) {
+    scoreEl.innerHTML = `SCORE <b>${n}</b>`;
+  }
+
+  function setBlocks(n) {
+    blocksEl.innerHTML = `BLOCKS <b>${n}</b>`;
+  }
+
+  function setHotbar(index) {
+    hotbarSlots.forEach((s, i) => s.classList.toggle('active', i === index));
+  }
+
+  // Stock counter under a hotbar slot (game.js calls this on every
+  // break/place/restart). Empty slots show "×0" in red-ish gold.
+  function setHotbarStock(index, count) {
+    const slot = hotbarSlots[index];
+    if (!slot) return;
+    const countEl = slot.querySelector('.hud-count');
+    if (countEl) countEl.textContent = `×${count}`;
+    slot.classList.toggle('empty', count <= 0);
+  }
+
+  function setPrompt(text) {
+    promptEl.textContent = text || '';
+    promptEl.style.opacity = text ? '1' : '0';
+  }
+
+  function toast(text, ms = 2600) {
+    toastEl.textContent = text;
+    toastEl.style.opacity = '1';
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.style.opacity = '0'; }, ms);
+  }
+
+  function banner(text, ms = 2200) {
+    bannerEl.textContent = text;
+    bannerEl.style.opacity = '1';
+    if (bannerTimer) clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => { bannerEl.style.opacity = '0'; }, ms);
+  }
+
+  function showTitle() {
+    titleEl.style.display = 'flex';
+    crosshairEl.style.display = 'none';
+    helpEl.style.display = 'block';
+  }
+
+  function hideTitle() {
+    titleEl.style.display = 'none';
+    crosshairEl.style.display = 'block';
+  }
+
+  // The big title card doubles as the win card: same element, new words.
+  function showWin(score) {
+    titleEl.querySelector('#hud-title-main').textContent = 'ALL 9 CRYSTALS!';
+    titleEl.querySelector('#hud-title-sub').textContent = `the hollow is yours — final score ${score}`;
+    titleEl.querySelector('#hud-title-cta').textContent = 'press R to play again';
+    titleEl.style.display = 'flex';
+    crosshairEl.style.display = 'none';
+  }
+
+  function showTitleCard(main, sub, cta) {
+    titleEl.querySelector('#hud-title-main').textContent = main;
+    titleEl.querySelector('#hud-title-sub').textContent = sub;
+    titleEl.querySelector('#hud-title-cta').textContent = cta;
+    titleEl.style.display = 'flex';
+  }
+
+  function setFlipped(flipped) {
+    document.body.classList.toggle('flipped', flipped);
+  }
 
   return {
-    els,
-    slots,
-
-    setMode(mode) {
-      els.body.dataset.mode = mode;
-    },
-
-    setSelected(index) {
-      slots.forEach((entry, i) => entry.cell.classList.toggle('on', i === index));
-    },
-
-    update(state) {
-      els.petalCount.textContent = String(state.petals);
-      els.petalGoal.textContent = `/ ${state.goal}`;
-      els.score.textContent = String(state.score);
-      els.placed.textContent = String(state.placed);
-
-      const hp = Math.max(0, Math.round(state.health));
-      els.healthFill.style.width = `${hp}%`;
-      els.healthFill.style.background = vitalityTint(hp);
-      els.healthLabel.textContent = `${hp} / 100`;
-
-      if (state.petals >= state.goal) {
-        els.goalLine.textContent = 'The bell is ringing — climb the last steps.';
-      } else if (state.petals === 0) {
-        els.goalLine.textContent = INTRO;
-      } else {
-        els.goalLine.textContent = `${state.goal - state.petals} petals still adrift.`;
-      }
-
-      for (let i = 0; i < slots.length; i += 1) {
-        const entry = slots[i];
-        const left = state.inventory.get(entry.id) ?? 0;
-        entry.count.textContent = String(left);
-        entry.cell.style.opacity = left > 0 ? '1' : '0.42';
-        entry.cell.classList.toggle('on', i === state.slot);
-      }
-    },
-
-    banner(text, seconds = 1.8) {
-      els.banner.textContent = text;
-      els.banner.classList.add('show');
-      bannerClock = seconds;
-    },
-
-    tick(dt) {
-      if (bannerClock <= 0) return;
-      bannerClock -= dt;
-      if (bannerClock <= 0) els.banner.classList.remove('show');
-    },
-
-    showOverlay(kind, info = {}) {
-      els.overlay.hidden = false;
-      els.body.dataset.mode = kind;
-
-      if (kind === 'title') {
-        els.overlayTitle.textContent = TITLE;
-        els.overlayTitle.classList.remove('end');
-        els.overlayTagline.innerHTML = info.tagline
-          ?? 'A floating shrine island of red pagodas, stepped green hills and cherry blossom. <em>Turn gravity over</em>, walk beneath the cliffs, and carry nine petals back to the bell.';
-        els.overlayKeys.hidden = false;
-        els.overlayButton.textContent = 'Climb the path';
-        els.overlayMeta.textContent = 'Nine petals · the clouds are not a floor';
-        return;
-      }
-
-      if (kind === 'won') {
-        els.overlayTitle.textContent = 'The Bell Answers';
-        els.overlayTitle.classList.add('end');
-        els.overlayTagline.innerHTML = 'One last petal settles on the bell, and the whole hollow rings. Sakura Hollow lets you go.';
-      } else {
-        els.overlayTitle.textContent = 'Lost in the Clouds';
-        els.overlayTitle.classList.add('end');
-        els.overlayTagline.innerHTML = info.reason ?? 'The wind took you under the cloud sea.';
-      }
-      els.overlayKeys.hidden = true;
-      els.overlayButton.textContent = 'Return to the path';
-      els.overlayMeta.textContent = info.summary ?? '';
-    },
-
-    hideOverlay() {
-      els.overlay.hidden = true;
-    },
+    element: el,
+    setCrystals, setScore, setBlocks, setHotbar, setHotbarStock, setPrompt, toast, banner,
+    showTitle, hideTitle, showWin, showTitleCard, setFlipped,
   };
 }

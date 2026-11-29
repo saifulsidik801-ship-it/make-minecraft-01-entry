@@ -1,239 +1,64 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sakura Hollow</title>
 <link rel="icon" href="data:,">
+<title>Sakura Hollow — a floating sakura village</title>
 <style>
-  :root {
-    --ink: #33251f;
-    --ink-soft: #6d574c;
-    --paper: rgba(255, 250, 242, 0.82);
-    --line: rgba(122, 82, 66, 0.22);
-    --sakura: #ef9db5;
-    --sakura-deep: #d46686;
-    --vermillion: #c8422f;
-    --gold: #c9974a;
-    --green: #5d7f43;
-  }
-
-  html, body {
-    margin: 0;
-    height: 100%;
-    overflow: hidden;
-    background: #dbe9f2;
-  }
-  body {
-    font-family: "Hiragino Mincho ProN", "Yu Mincho", Georgia, "Times New Roman", serif;
-    color: var(--ink);
-  }
-
-  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #scene:focus { outline: none; }
-
-  .hud {
-    position: fixed; inset: 0; pointer-events: none;
-    opacity: 0; transition: opacity 200ms ease;
-  }
-  body[data-mode="play"] .hud,
-  body[data-mode="lost"] .hud,
-  body[data-mode="won"] .hud { opacity: 1; }
-
-  .panel {
-    position: absolute;
-    background: var(--paper);
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    backdrop-filter: blur(7px);
-    box-shadow: 0 14px 40px rgba(64, 42, 34, 0.18);
-  }
-  .panel::after {
-    content: ""; position: absolute; inset: 4px; pointer-events: none;
-    border: 1px solid rgba(200, 66, 47, 0.18);
-    border-radius: 2px;
-  }
-
-  .goal-panel { top: 18px; left: 18px; padding: 13px 18px 14px; min-width: 246px; }
-  .kicker {
-    font-size: 10px; letter-spacing: 0.24em; text-transform: uppercase;
-    color: var(--ink-soft);
-  }
-  .petals { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 4px; }
-  .petals b {
-    font-size: 32px; line-height: 1; font-weight: 500; color: var(--sakura-deep);
-    text-shadow: 0 2px 14px rgba(212, 102, 134, 0.28);
-  }
-  .petals span { font-size: 14px; color: var(--ink-soft); }
-  .goal-line { font-size: 12px; letter-spacing: 0.02em; color: var(--vermillion); }
-  .score-row { margin-top: 8px; font-size: 12px; color: var(--ink-soft); }
-  .score-row b { font-size: 14px; color: var(--ink); }
-
-  .vitality-panel { top: 18px; right: 18px; width: 178px; padding: 12px 15px 14px; }
-  .bar {
-    height: 9px; margin-top: 8px; border-radius: 5px; overflow: hidden;
-    background: rgba(110, 88, 70, 0.16); border: 1px solid var(--line);
-  }
-  .bar i {
-    display: block; width: 100%; height: 100%;
-    background: linear-gradient(90deg, #d46686, #f5c0a4);
-    transition: width 160ms linear;
-  }
-  .hearts { margin-top: 8px; font-size: 11px; letter-spacing: 0.06em; color: var(--ink-soft); }
-
-  .hint {
-    position: absolute; left: 18px; bottom: 16px; max-width: 47vw;
-    font-size: 11px; line-height: 1.7; letter-spacing: 0.03em;
-    color: rgba(255, 250, 242, 0.92);
-    text-shadow: 0 1px 4px rgba(42, 28, 22, 0.9), 0 1px 14px rgba(42, 28, 22, 0.65);
-  }
-  .hint b { font-weight: 600; color: #fff4e8; }
-
-  .hotbar {
-    position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
-    display: flex; gap: 6px;
-  }
-  .slot {
-    width: 54px; padding: 7px 0 5px; text-align: center; border-radius: 3px;
-    background: rgba(255, 250, 242, 0.86);
-    border: 1px solid rgba(122, 82, 66, 0.28);
-    box-shadow: 0 4px 14px rgba(64, 42, 34, 0.15);
-    transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
-  }
-  .slot .swatch {
-    width: 20px; height: 20px; margin: 0 auto 5px; border-radius: 2px;
-    box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.16), inset 0 2px 0 rgba(255, 255, 255, 0.45);
-  }
-  .slot .label {
-    font-size: 8px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft);
-  }
-  .slot .count { font-size: 10px; color: var(--ink); opacity: 0.85; }
-  .slot.on {
-    border-color: var(--vermillion); transform: translateY(-5px);
-    box-shadow: 0 10px 24px rgba(200, 66, 47, 0.26), inset 0 0 0 1px rgba(200, 66, 47, 0.3);
-  }
-
-  .banner {
-    position: absolute; left: 50%; top: 19%; transform: translateX(-50%);
-    padding: 6px 18px; border-radius: 2px;
-    font-size: 12px; letter-spacing: 0.2em; text-transform: uppercase;
-    color: var(--vermillion); background: rgba(255, 250, 242, 0.72);
-    border: 1px solid rgba(200, 66, 47, 0.24);
-    opacity: 0; transition: opacity 280ms ease; white-space: nowrap;
-  }
-  .banner.show { opacity: 1; }
-
-  .overlay {
-    position: fixed; inset: 0; padding: 5vh 6vw;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    text-align: center;
-    background: radial-gradient(ellipse at 50% 62%, rgba(255, 250, 242, 0), rgba(60, 84, 104, 0.28) 92%);
-    transition: opacity 200ms ease;
-  }
-  .overlay[hidden] { display: none; }
-
-  .hero-copy {
-    padding: 26px 52px 22px; border-radius: 10px;
-    background: radial-gradient(
-      ellipse at 50% 46%,
-      rgba(255, 250, 241, 0.92),
-      rgba(255, 247, 236, 0.66) 62%,
-      rgba(255, 247, 236, 0) 100%
-    );
-  }
-  .title {
-    margin: 0; font-size: clamp(44px, 6.8vw, 100px); line-height: 0.94;
-    font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase;
-    color: #a8364b;
-    text-shadow:
-      0 1px 0 rgba(255, 245, 238, 0.9),
-      0 8px 30px rgba(80, 40, 40, 0.16);
-  }
-  .title.end { font-size: clamp(32px, 4.8vw, 60px); letter-spacing: 0.1em; }
-  .tagline {
-    margin: 14px auto 0; max-width: 650px;
-    font-size: 15px; line-height: 1.65; letter-spacing: 0.04em; color: #4b3a31;
-    text-shadow: 0 1px 0 rgba(255, 250, 242, 0.8);
-  }
-  .tagline em { font-style: normal; color: var(--sakura-deep); }
-  .tagline b { font-weight: 600; color: var(--vermillion); }
-
-  .keys {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 7px 28px; margin: 26px 0 4px; padding: 15px 22px;
-    font-size: 12px; text-align: left; color: var(--ink-soft);
-    background: rgba(255, 250, 242, 0.72);
-    border: 1px solid var(--line); border-radius: 3px;
-    backdrop-filter: blur(5px);
-  }
-  .keys b {
-    display: inline-block; min-width: 68px;
-    font-weight: 600; letter-spacing: 0.05em; color: var(--ink);
-  }
-
-  .cta {
-    margin-top: 22px; padding: 13px 36px; pointer-events: auto; cursor: pointer;
-    font: inherit; font-size: 13px; font-weight: 600;
-    letter-spacing: 0.2em; text-transform: uppercase;
-    color: #fff7ef;
-    background: linear-gradient(180deg, #cf543f, #ab3526);
-    border: 1px solid rgba(255, 235, 220, 0.6); border-radius: 2px;
-    box-shadow: 0 12px 30px rgba(142, 47, 34, 0.3);
-    transition: transform 120ms ease, box-shadow 120ms ease;
-  }
-  .cta:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 16px 38px rgba(142, 47, 34, 0.4);
-  }
-
-  .meta {
-    margin-top: 16px; font-size: 10px; letter-spacing: 0.24em;
-    text-transform: uppercase; color: rgba(46, 36, 31, 0.55);
-  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #9ec8ee; }
+  body { font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif; }
+  #app { position: fixed; inset: 0; }
+  #app canvas { display: block; width: 100%; height: 100%; }
+  #hud { position: absolute; inset: 0; pointer-events: none; color: #fff;
+    text-shadow: 0 1px 3px rgba(0,0,0,.55); }
+  #hud-top { position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 10px; }
+  .hud-pill { background: rgba(20, 24, 40, .55); border: 1px solid rgba(255,255,255,.35);
+    border-radius: 999px; padding: 7px 14px; font-size: 14px; letter-spacing: .04em;
+    backdrop-filter: blur(2px); white-space: nowrap; }
+  .hud-pill b { color: #ffd9e4; }
+  .hud-pill.done b { color: #ffe066; }
+  #hud-crosshair { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    font-size: 26px; font-weight: bold; color: rgba(255,255,255,.9); display: none; }
+  #hud-prompt { position: absolute; top: 58%; left: 50%; transform: translateX(-50%);
+    font-size: 17px; background: rgba(20,24,40,.55); padding: 8px 16px; border-radius: 10px;
+    opacity: 0; transition: opacity .25s; white-space: nowrap; }
+  #hud-toast { position: absolute; bottom: 118px; left: 50%; transform: translateX(-50%);
+    font-size: 16px; background: rgba(20,24,40,.6); padding: 8px 16px; border-radius: 10px;
+    opacity: 0; transition: opacity .3s; white-space: nowrap; }
+  #hud-banner { position: absolute; top: 22%; left: 50%; transform: translateX(-50%);
+    font-size: 26px; font-weight: bold; color: #ffe066; opacity: 0; transition: opacity .3s;
+    white-space: nowrap; }
+  #hud-hotbar { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 6px; }
+  .hud-slot { width: 74px; padding: 6px 4px 5px; text-align: center; border-radius: 8px;
+    background: rgba(20,24,40,.55); border: 2px solid rgba(255,255,255,.25); font-size: 11px; }
+  .hud-slot.active { border-color: #ffd9e4; background: rgba(120, 40, 70, .6); }
+  .hud-slot.empty { opacity: .55; }
+  .hud-slot.empty .hud-count { color: #ff9a9a; }
+  .hud-swatch { display: block; width: 26px; height: 26px; margin: 0 auto 3px;
+    border-radius: 4px; border: 1px solid rgba(255,255,255,.5); }
+  .hud-key { display: block; font-size: 10px; opacity: .75; }
+  .hud-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hud-count { display: block; font-size: 10px; color: #ffe066; }
+  #hud-help { position: absolute; bottom: 86px; left: 50%; transform: translateX(-50%);
+    font-size: 12px; opacity: .85; background: rgba(20,24,40,.45); padding: 5px 12px;
+    border-radius: 8px; white-space: nowrap; }
+  #hud-title { position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    background: radial-gradient(ellipse at center, rgba(20,24,40,.12) 0%, rgba(20,24,40,.52) 100%); }
+  #hud-title-main { font-size: 84px; font-weight: bold; letter-spacing: .06em; color: #fff;
+    text-shadow: 0 3px 0 #c0392b, 0 8px 24px rgba(0,0,0,.6); }
+  #hud-title-sub { font-size: 20px; margin-top: 10px; color: #ffe9f2; }
+  #hud-title-cta { margin-top: 34px; font-size: 18px; color: #ffe066;
+    animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 </style>
 </head>
-<body data-mode="title">
-<canvas id="scene" aria-label="Sakura Hollow: a floating Japanese island of pagodas, cherry trees and terraced hills, where gravity can be flipped"></canvas>
-
-<div class="hud" id="hud">
-  <div class="panel goal-panel">
-    <div class="kicker">Sakura petals</div>
-    <div class="petals"><b id="petal-count">0</b><span id="petal-goal">/ 9</span></div>
-    <div class="goal-line" id="goal-line">Ring the pagoda bell with nine petals.</div>
-    <div class="score-row">Score <b id="score">0</b> &nbsp;·&nbsp; Blocks set <b id="placed">0</b></div>
-  </div>
-
-  <div class="panel vitality-panel">
-    <div class="kicker">Spirit</div>
-    <div class="bar"><i id="health-fill"></i></div>
-    <div class="hearts" id="health-label">100 / 100</div>
-  </div>
-
-  <div class="hint" id="hint">
-    <b>WASD</b> walk · <b>Mouse</b> look · <b>LMB</b> break · <b>RMB</b> place<br>
-    <b>Space</b> leap · <b>F / G</b> flip gravity · <b>V</b> view · <b>R</b> restart
-  </div>
-
-  <div class="hotbar" id="hotbar"></div>
-  <div class="banner" id="banner"></div>
-</div>
-
-<div class="overlay" id="overlay">
-  <div class="hero-copy">
-    <h1 class="title" id="overlay-title">Sakura Hollow</h1>
-    <p class="tagline" id="overlay-tagline">A floating shrine island of red pagodas, stepped green hills and cherry trees in full bloom. <em>Turn gravity over</em>, walk the cliffs' underside, and carry nine petals back to the bell.</p>
-  </div>
-  <div class="keys" id="overlay-keys">
-    <span><b>WASD</b> walk</span><span><b>Mouse</b> look</span>
-    <span><b>LMB</b> break block</span><span><b>RMB</b> place block</span>
-    <span><b>Space</b> leap</span><span><b>F / G</b> flip gravity</span>
-    <span><b>1–7</b> pick block</span><span><b>V</b> first / third person</span>
-    <span><b>R</b> restart</span><span><b>Esc</b> release mouse</span>
-  </div>
-  <button class="cta" id="overlay-button" type="button">Climb the path</button>
-  <p class="meta" id="overlay-meta">Nine petals · the clouds are not a floor</p>
-</div>
-
+<body>
+<div id="app"></div>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

@@ -1,186 +1,130 @@
-// The four screenshot scenes, reached with ?shot=title|play|flip|hunt. Each one rebuilds the real
-// seed world, moves the real player and aims the real camera; nothing is composited afterwards, so
-// every frame is something the game itself can show.
+// shots.js — the four screenshots of Sakura Hollow.
+// Each shot is a staged pose: where the player stands, which way they face,
+// where the camera sits, and which HUD words are showing. The render script
+// opens ?shot=<name>, the game runs a few frames so petals, butterflies and
+// crystals settle, then main.js freezes the frame and raises __shotReady.
+//
+//   1-title — wide archipelago, title card over the floating village.
+//   2-play  — third-person on the plaza, the player placing a sakurawood
+//             block, the great pagoda and its lanterns alive behind them.
+//   3-flip  — the player upside-down on the underside of the island, BIG in
+//             frame, a sky-crystal floating close beside them.
+//   4-hunt  — the player reaching for a sky-crystal in front of the
+//             great pagoda's red roofs.
 
-import * as THREE from '../vendor/three.module.min.js';
-import { BLOCK, AIR } from './blocks.js';
-import { GOAL_PETALS, STEP } from './config.js';
+import { TITLE } from './config.js';
 
-function groundAt(game, x, z, from = 60) {
-  const ix = Math.floor(x);
-  const iz = Math.floor(z);
-  for (let y = Math.floor(from); y > -8; y -= 1) {
-    if (game.world.isSolid(ix, y, iz)) return y;
-  }
-  return null;
+export const SHOTS = ['title', 'play', 'flip', 'hunt'];
+
+function lookAtCamera(camera, x, y, z, tx, ty, tz, upY = 1) {
+  camera.position.set(x, y, z);
+  camera.up.set(0, upY, 0);
+  camera.lookAt(tx, ty, tz);
 }
 
-function remove(game, x, y, z) {
-  if (game.world.get(x, y, z) === AIR) return;
-  game.world.set(x, y, z, AIR);
-  game.view.refreshCell(x, y, z);
-}
-
-function put(game, x, y, z, id, capDir = 1) {
-  game.world.set(x, y, z, id, capDir);
-  game.view.refreshCell(x, y, z);
-}
-
-/** Clear blossom a staged camera would otherwise sit inside. */
-function clearSightline(game, x, y, z, radius = 4) {
-  for (let ix = x - radius; ix <= x + radius; ix += 1) {
-    for (let iy = y - radius; iy <= y + radius; iy += 1) {
-      for (let iz = z - radius; iz <= z + radius; iz += 1) {
-        const id = game.world.get(ix, iy, iz);
-        if (id === BLOCK.sakuraleaves || id === BLOCK.blossom) {
-          game.world.set(ix, iy, iz, AIR);
-          game.view.refreshCell(ix, iy, iz);
-        }
-      }
-    }
-  }
-}
-
-function advance(game, seconds) {
-  const frames = Math.max(1, Math.round(seconds / STEP));
-  for (let i = 0; i < frames; i += 1) game.update(STEP, { forward: 0, right: 0, jump: false });
-}
-
-function stageHud(game, { petals, health, score, placed, slot }) {
-  game.petalsFound = petals;
-  game.health = health;
-  game.score = score;
-  game.placed = placed;
-  game.slot = slot;
-  game.syncHud();
-  game.hud.els.banner.classList.remove('show');
-}
-
-function beginPlay(game) {
-  game.mode = 'play';
-  game.hud.setMode('play');
-  game.hud.hideOverlay();
-  game.hud.els.banner.classList.remove('show');
-}
-
-function aimAt(game, eye, target, fov = null) {
-  game.cameraOverride = {
-    position: new THREE.Vector3(...eye),
-    target: new THREE.Vector3(...target),
-    fov,
-  };
-}
-
-function parkPetal(game, index, x, y, z) {
-  const petal = game.petalSpots[index];
-  if (!petal) return;
-  petal.x = x;
-  petal.y = y;
-  petal.z = z;
-  petal.taken = false;
-  petal.mesh.visible = true;
-  petal.mesh.position.set(x, y, z);
-}
-
-/** Hang paper lanterns and blossom under the rim, where the flipped walk happens. */
-function drapeUnder(game, x, z, length) {
-  for (let i = 0; i < length; i += 3) {
-    put(game, x + i, 18, z, BLOCK.petalbase, -1);
-    put(game, x + i, 17, z, BLOCK.lantern, -1);
-    put(game, x + i + 1, 16, z, BLOCK.sakuraleaves, -1);
-  }
-}
-
-export function stageShot(game, name) {
-  game.reset(game.seed);
-  const spawnTop = Math.round(game.meta.spawn.y) - 1;
+export function applyShot(game, name) {
+  const { player, hud } = game;
+  game.state.started = true;
+  game.state.thirdPerson = false;
 
   if (name === 'title') {
-    game.mode = 'title';
-    game.hud.setMode('title');
-    game.hud.hideOverlay();
-    game.viewMode = 'first';
-    game.player.placeAt(0.5, spawnTop + 1, 21.5);
-    game.player.yaw = Math.PI;
-    game.player.pitch = 0.02;
-
-    // The wide vantage of the reference: the whole isle, the tall central pagoda, the shrines and
-    // the groves, with sky and the distant floating isles around it.
-    aimAt(game, [-25, 79, 76], [0, 35, -5], 56);
-    advance(game, 0.7);
-    game.hud.els.banner.classList.remove('show');
-    return;
+    game.setMode('title');
+    hud.showTitleCard(
+      TITLE,
+      'a floating sakura village · flip the sky · gather 9 sky-crystals',
+      'click to play',
+    );
+    player.placeAt(0.5, 35, 12);
+    player.yaw = Math.PI;
+    player.pitch = 0;
+    return {
+      camera: (camera) => lookAtCamera(camera, 66, 60, 100, 0, 33, -2),
+    };
   }
 
   if (name === 'play') {
-    beginPlay(game);
-    game.viewMode = 'third';
-
-    const ground = groundAt(game, 0, 2, 45) ?? spawnTop;
-    game.player.placeAt(6.5, ground + 1, 0.5);
-    game.player.yaw = -1.94;
-    game.player.pitch = -0.02;
-    game.player.gravityDir = 1;
-
-    // The player has been building on the approach: a slab knocked out, sakura laid in its place.
-    remove(game, 2, ground, 4);
-    put(game, 2, ground + 1, 4, BLOCK.sakuraleaves, 1);
-    put(game, 3, ground + 1, 4, BLOCK.sakuraleaves, 1);
-    put(game, -3, ground + 1, 2, BLOCK.lantern, 1);
-    parkPetal(game, 0, 0.4, ground + 2.4, -5.6);
-
-    // Three-quarter view across the plaza: the walker on the east paving, the fountain at the edge
-    // of frame, and through the open door the lit hall with its mats and table.
-    clearSightline(game, 13, 40, 15, 6);
-    aimAt(game, [13, 40.5, 15], [-0.5, 37.9, -5], 60);
-    advance(game, 0.45);
-    stageHud(game, { petals: 3, health: 92, score: 742, placed: 34, slot: 4 });
-    return;
+    game.setMode('play');
+    hud.hideTitle();
+    hud.setPrompt('');
+    game.state.thirdPerson = true;
+    // Stand in the yellow rapeseed flower field on the west terrace,
+    // facing east across the village toward the great pagoda. The field
+    // is a reserved zone with no sakura trees, so the sightline is clear
+    // (verified against the generated world: every plaza sightline is
+    // blocked by the giant sakura canopies overhanging the south edge).
+    player.placeAt(-24, 28, 14);
+    player.yaw = Math.PI / 2;
+    // Look down, place one sakurawood block on the grass, then look back
+    // up so the flower field, pond, plaza and pagoda fill the frame.
+    player.pitch = -0.5;
+    game.state.hotbarIndex = 3; // sakurawood
+    hud.setHotbar(3);
+    game.placeBlock();
+    player.pitch = -0.12;
+    // Custom camera from the west, above the pond, aimed up the field so
+    // the player, the flower rows and the village roofs share the frame.
+    // (Verified clear against the generated world.)
+    return {
+      camera: (camera) => {
+        hud.toast('🌸 Welcome to Sakura Hollow — F flips gravity!');
+        hud.setPrompt(''); // the west plinth crystal is near; this is the play shot, not the hunt
+        lookAtCamera(camera, -31, 34, 19, -20, 30, 8);
+      },
+    };
   }
 
   if (name === 'flip') {
-    beginPlay(game);
-    game.viewMode = 'third';
-
-    // The flat underside shelf at y=18. Stand on the ceiling under the south rim: the isle hangs
-    // overhead and the cloud sea waits far below.
-    const px = 1;
-    const pz = 24;
-    drapeUnder(game, -8, 15, 15);
-    put(game, px - 3, 18, pz - 3, BLOCK.petalbase, -1);
-    put(game, px - 3, 17, pz - 3, BLOCK.lantern, -1);
-    put(game, px + 4, 18, pz + 2, BLOCK.lantern, -1);
-    parkPetal(game, 7, px - 0.6, 15.4, pz - 3.2);
-    parkPetal(game, 8, px + 4.4, 15.8, pz + 1.6);
-
-    game.player.gravityDir = -1;
-    game.player.placeAt(px, 18, pz);
-    game.player.onGround = true;
-    game.player.yaw = Math.PI * 0.12;
-    game.player.pitch = -0.1;
-
-    // From below and outside the rim, looking up under the shelf with the clouds beyond.
-    aimAt(game, [11, 8.5, 40], [1, 15.4, 23.5], 62);
-    advance(game, 0.2);
-    stageHud(game, { petals: 7, health: 84, score: 1462, placed: 58, slot: 1 });
-    return;
+    game.setMode('flip');
+    hud.hideTitle();
+    game.state.thirdPerson = true;
+    // Feet on the ceiling of the carved under-shelf: the cliff cap sits at
+    // y = 18, so a flipped player stands at pos.y = 18.
+    player.placeAt(4, 18, 24);
+    player.gravityDir = -1;
+    player.yaw = -0.7;
+    player.pitch = 0.05;
+    hud.setFlipped(true);
+    hud.setPrompt('🌀 Upside-down! F flips gravity back.');
+    hud.banner('🌀 GRAVITY FLIPPED');
+    // Camera NORTH of the player, looking south: the upside-down villager
+    // is close and big, the hanging crystal floats beyond them (smaller
+    // than the player), and the lantern-hung underside fills the frame.
+    // The banner is re-raised here so it is still up when the render
+    // script screenshots (it would otherwise expire during settling).
+    return {
+      camera: (camera) => {
+        hud.banner('🌀 GRAVITY FLIPPED');
+        lookAtCamera(camera, 2, 15.5, 20, 5, 17, 25, -1);
+      },
+    };
   }
 
-  // hunt: standing in the central pagoda hall — mats, table, cushions, lanterns and the petal over
-  // the alcove, with the walker in the room so the hall reads to scale.
-  beginPlay(game);
-  game.viewMode = 'first';
-  game.player.gravityDir = 1;
-  game.player.placeAt(0.5, 36, 1.4);
-  game.player.yaw = Math.PI;
-  game.player.pitch = 0.0;
+  if (name === 'hunt') {
+    game.setMode('hunt');
+    hud.hideTitle();
+    game.state.thirdPerson = true;
+    // Stage one crystal outdoors, floating over the plaza in front of the
+    // great pagoda's south face, so player, crystal and red roofs are all
+    // in one frame.
+    const staged = game.crystals[4];
+    if (staged) {
+      staged.pos.set(10, 37, 2);
+      staged.baseY = 37;
+      staged.mesh.position.set(10, 37, 2);
+      staged.mesh.visible = true;
+      staged.taken = false;
+    }
+    player.placeAt(12, 35, 6);
+    player.yaw = -2.68;
+    player.pitch = -0.06;
+    hud.setPrompt('🌸 A sky-crystal is near — reach for it!');
+    // Custom camera from the south-east, above the plaza grass: player in
+    // the foreground, staged crystal mid-frame, pagoda behind. (The east
+    // shrine sightline is blocked by a sakura canopy.)
+    return {
+      camera: (camera) => lookAtCamera(camera, 14, 40, 12, 10, 35.5, 0),
+    };
+  }
 
-  parkPetal(game, 0, -1.6, 37.7, -8.6);
-  game.petalSpots[0].mesh.scale.setScalar(1.45);
-
-  // Stood at the threshold of the open door, looking down the room: mats, table and tea, cushions,
-  // hanging lanterns, the alcove with its blossom, and the petal drifting over the low table.
-  aimAt(game, [0.4, 38.0, -3.3], [0.1, 37.5, -13.0], 68);
-  advance(game, 0.5);
-  stageHud(game, { petals: GOAL_PETALS - 1, health: 78, score: 1716, placed: 66, slot: 6 });
+  return { camera: null };
 }

@@ -1,262 +1,195 @@
-// The spring sky over Sakura Hollow: a pale blue dome, high white cumulus, a warm sun from the
-// south, and a soft sea of cloud far below the floating island. No textures are fetched.
-
 import * as THREE from '../vendor/three.module.min.js';
-import { createRandom } from './random.js';
 import { CLOUD_SEA_Y } from './config.js';
-
-const DOME_VERT = /* glsl */ `
-  varying vec3 vDir;
-  void main() {
-    vDir = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const DOME_FRAG = /* glsl */ `
-  varying vec3 vDir;
-
-  uniform vec3 zenith;
-  uniform vec3 high;
-  uniform vec3 mid;
-  uniform vec3 horizon;
-  uniform vec3 sunGlow;
-  uniform vec3 sunDir;
-
-  float hash(vec2 p) {
-    return fract(sin(dot(p, vec2(37.7, 91.3))) * 24634.6345);
-  }
-
-  void main() {
-    vec3 dir = normalize(vDir);
-    float h = clamp(dir.y, -0.4, 1.0);
-
-    vec3 shade = mix(horizon, mid, smoothstep(-0.02, 0.18, h));
-    shade = mix(shade, high, smoothstep(0.15, 0.46, h));
-    shade = mix(shade, zenith, smoothstep(0.42, 0.96, h));
-
-    float face = max(dot(dir, normalize(sunDir)), 0.0);
-    shade += sunGlow * pow(face, 8.0) * 0.16;
-    shade += vec3(1.0, 0.97, 0.88) * pow(face, 90.0) * 0.22;
-
-    // A pale halo where the sky meets the cloud sea.
-    float band = 1.0 - smoothstep(0.0, 0.08, abs(dir.y));
-    shade += vec3(1.0, 0.99, 0.96) * band * 0.16;
-
-    shade += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
-    gl_FragColor = vec4(shade, 1.0);
-  }
-`;
-
-const SEA_VERT = /* glsl */ `
-  varying vec3 vWorld;
-  void main() {
-    vec4 world = modelMatrix * vec4(position, 1.0);
-    vWorld = world.xyz;
-    gl_Position = projectionMatrix * viewMatrix * world;
-  }
-`;
-
-const SEA_FRAG = /* glsl */ `
-  varying vec3 vWorld;
-  uniform float time;
-  uniform vec3 lit;
-  uniform vec3 soft;
-  uniform vec3 deep;
-
-  void main() {
-    vec2 p = vWorld.xz;
-    float radius = length(p);
-
-    float broad = sin(p.x * 0.006 + time * 0.03) * sin(p.y * 0.007 - time * 0.024);
-    float billow = sin(p.x * 0.035 + p.y * 0.022 + time * 0.06)
-      + sin(p.x * 0.02 - p.y * 0.041 - time * 0.05) * 0.7;
-    float lump = 0.5 + broad * 0.22 + billow * 0.08;
-
-    vec3 shade = mix(deep, soft, smoothstep(0.2, 0.75, lump));
-    shade = mix(shade, lit, smoothstep(0.62, 1.0, lump) * 0.85);
-
-    // Distance haze melts the cloud tops into the horizon blue.
-    float far = smoothstep(260.0, 1700.0, radius);
-    shade = mix(shade, vec3(0.88, 0.94, 0.98), far * 0.94);
-
-    float near = 1.0 - smoothstep(40.0, 260.0, radius);
-    shade += vec3(0.06, 0.05, 0.03) * near;
-    gl_FragColor = vec4(shade, 1.0);
-  }
-`;
+import { createRandom } from './random.js';
 
 export function createSky(scene, seed = 5) {
-  const rnd = createRandom(seed * 23 + 11);
   const group = new THREE.Group();
   group.name = 'springSky';
   scene.add(group);
 
-  // Sun sits behind the viewer's right shoulder, so south faces read bright and warm.
-  const sunDirection = new THREE.Vector3(0.42, 0.82, 0.38).normalize();
+  const sunDir = new THREE.Vector3(0.42, 0.82, 0.38).normalize();
 
-  const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(2400, 40, 24),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-      uniforms: {
-        zenith: { value: new THREE.Color(0x5d9bcd) },
-        high: { value: new THREE.Color(0x8fc2e4) },
-        mid: { value: new THREE.Color(0xc3e0f0) },
-        horizon: { value: new THREE.Color(0xeef6f8) },
-        sunGlow: { value: new THREE.Color(0xfff2d2) },
-        sunDir: { value: sunDirection.clone() },
-      },
-      vertexShader: DOME_VERT,
-      fragmentShader: DOME_FRAG,
-    }),
-  );
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: { sunDir: { value: sunDir } },
+    vertexShader: 'varying vec3 vPos; void main(){ vPos=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: [
+      'varying vec3 vPos;',
+      'uniform vec3 sunDir;',
+      'void main(){',
+      '  vec3 d = normalize(vPos);',
+      '  float h = d.y;',
+      '  vec3 zenith = vec3(0.05,0.18,0.55);',
+      '  vec3 high = vec3(0.18,0.42,0.82);',
+      '  vec3 mid = vec3(0.45,0.72,0.95);',
+      '  vec3 horiz = vec3(0.92,0.85,0.72);',
+      '  vec3 col;',
+      '  if (h>0.5) col=mix(high,zenith,(h-0.5)/0.5);',
+      '  else if (h>0.15) col=mix(mid,high,(h-0.15)/0.35);',
+      '  else col=mix(horiz,mid,clamp((h+0.0)/0.15,0.0,1.0));',
+      '  float sd = dot(d,sunDir);',
+      '  col += vec3(1.0,0.85,0.6)*pow(max(sd,0.0),8.0)*0.35;',
+      '  col += vec3(1.0,0.95,0.8)*pow(max(sd,0.0),90.0)*0.6;',
+      '  col += vec3(1.0,0.7,0.4)*pow(max(1.0-abs(h),0.0),6.0)*0.15;',
+      '  float n = fract(sin(dot(d,vec3(12.9898,78.233,37.719)))*43758.5453);',
+      '  col += (n-0.5)*0.005;',
+      '  gl_FragColor = vec4(col,1.0);',
+      '}',
+    ].join('\n'),
+  });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(2400, 32, 16), skyMat);
   dome.name = 'skyDome';
-  dome.renderOrder = -20;
   group.add(dome);
 
+  const sunPos = sunDir.clone().multiplyScalar(2045);
   const sunDisc = new THREE.Mesh(
     new THREE.CircleGeometry(26, 32),
-    new THREE.MeshBasicMaterial({
-      color: 0xfffdf0, transparent: true, opacity: 0.78, fog: false, depthWrite: false,
-    }),
+    new THREE.MeshBasicMaterial({ color: 0xfff6e0, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false })
   );
-  sunDisc.position.copy(sunDirection).multiplyScalar(2050);
+  sunDisc.position.copy(sunPos);
   sunDisc.lookAt(0, 0, 0);
   group.add(sunDisc);
-
-  const sunHalo = new THREE.Mesh(
-    new THREE.CircleGeometry(210, 40),
-    new THREE.MeshBasicMaterial({
-      color: 0xfff0cc, transparent: true, opacity: 0.1,
-      blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
-    }),
+  const halo = new THREE.Mesh(
+    new THREE.CircleGeometry(210, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffe8b0, transparent: true, opacity: 0.1, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
   );
-  sunHalo.position.copy(sunDirection).multiplyScalar(2040);
-  sunHalo.lookAt(0, 0, 0);
-  group.add(sunHalo);
+  halo.position.copy(sunDir.clone().multiplyScalar(2040));
+  halo.lookAt(0, 0, 0);
+  group.add(halo);
 
-  const seaMaterial = new THREE.ShaderMaterial({
+  const seaMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
     fog: false,
-    depthWrite: true,
-    uniforms: {
-      time: { value: 0 },
-      lit: { value: new THREE.Color(0xffffff) },
-      soft: { value: new THREE.Color(0xe6f0f7) },
-      deep: { value: new THREE.Color(0xb9d2e4) },
-    },
-    vertexShader: SEA_VERT,
-    fragmentShader: SEA_FRAG,
+    uniforms: { time: { value: 0 } },
+    vertexShader: 'varying vec2 vUv; varying vec3 vWorld; void main(){ vUv=uv; vec4 w=modelMatrix*vec4(position,1.0); vWorld=w.xyz; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: [
+      'uniform float time;',
+      'varying vec2 vUv;',
+      'varying vec3 vWorld;',
+      'void main(){',
+      '  vec2 p = vWorld.xz;',
+      '  float d = length(p);',
+      '  float billow = sin(p.x*0.003+time*0.05)*sin(p.y*0.004+time*0.03);',
+      '  float lump = sin(p.x*0.012+time*0.1)*sin(p.y*0.011-time*0.07);',
+      '  float n = billow*0.5 + lump*0.5;',
+      '  vec3 deep = vec3(0.78,0.82,0.9);',
+      '  vec3 soft = vec3(0.92,0.94,0.98);',
+      '  vec3 lit = vec3(1.0,0.98,0.94);',
+      '  vec3 col = mix(deep, soft, n*0.5+0.5);',
+      '  col = mix(col, lit, smoothstep(0.3,0.8,n));',
+      '  float haze = smoothstep(260.0,1700.0,d);',
+      '  col = mix(col, vec3(0.86,0.92,0.98), haze);',
+      '  col += vec3(0.06,0.03,0.0)*(1.0-smoothstep(0.0,600.0,d));',
+      '  gl_FragColor = vec4(col,0.85);',
+      '}',
+    ].join('\n'),
   });
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(5200, 5200, 1, 1), seaMaterial);
-  sea.name = 'cloudSea';
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(5200, 5200), seaMat);
   sea.rotation.x = -Math.PI / 2;
   sea.position.y = CLOUD_SEA_Y;
+  sea.name = 'cloudSea';
   group.add(sea);
 
-  const sun = new THREE.DirectionalLight(0xfff3dd, 3.05);
-  sun.position.copy(sunDirection).multiplyScalar(340);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  Object.assign(sun.shadow.camera, {
-    left: -120, right: 120, top: 120, bottom: -120, near: 20, far: 800,
-  });
-  sun.shadow.bias = -0.0008;
-  sun.shadow.normalBias = 0.07;
-  group.add(sun, sun.target);
-  sun.target.position.set(0, 30, -2);
+  const sunLight = new THREE.DirectionalLight(0xfff3dd, 3.05);
+  sunLight.position.copy(sunDir).multiplyScalar(340);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.camera.left = -120;
+  sunLight.shadow.camera.right = 120;
+  sunLight.shadow.camera.top = 120;
+  sunLight.shadow.camera.bottom = -120;
+  sunLight.shadow.camera.near = 20;
+  sunLight.shadow.camera.far = 800;
+  sunLight.shadow.bias = -0.0008;
+  sunLight.shadow.normalBias = 0.07;
+  sunLight.target.position.set(0, 30, -2);
+  scene.add(sunLight);
+  scene.add(sunLight.target);
 
   const fill = new THREE.DirectionalLight(0xdfeeff, 0.62);
   fill.position.set(-120, 90, 200);
-  group.add(fill);
+  scene.add(fill);
 
-  group.add(new THREE.HemisphereLight(0xe8f4ff, 0x6f8a54, 1.05));
-  group.add(new THREE.AmbientLight(0xf4f7ff, 0.5));
+  const hemi = new THREE.HemisphereLight(0xe8f4ff, 0x6f8a54, 1.05);
+  scene.add(hemi);
 
-  // Clouds are boxes in a flat-shaded white material, merged into a single instanced mesh.
-  const puffGeometry = new THREE.BoxGeometry(1, 1, 1);
-  const cloudMaterial = new THREE.MeshStandardMaterial({
-    color: 0xfdfdff,
-    roughness: 1,
-    metalness: 0,
-    flatShading: true,
-    emissive: 0xdceaf5,
-    emissiveIntensity: 0.35,
-    transparent: true,
-    opacity: 0.96,
-    fog: true,
-  });
+  const amb = new THREE.AmbientLight(0xf4f7ff, 0.5);
+  scene.add(amb);
 
-  const clusters = [];
-  for (let bank = 0; bank < 44; bank += 1) {
-    const angle = rnd.range(0, Math.PI * 2);
-    const reach = rnd.range(170, 720);
-    clusters.push({
-      x: Math.cos(angle) * reach,
-      y: rnd.range(78, 220),
-      z: Math.sin(angle) * reach - 40,
-      puffs: rnd.int(3, 6),
-      spread: rnd.range(16, 34),
-    });
+  const rnd = createRandom(seed * 23 + 11);
+  const puffGeo = new THREE.BoxGeometry(1, 1, 1);
+  const puffMat = new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true });
+  const total = 320;
+  const clouds = new THREE.InstancedMesh(puffGeo, puffMat, total);
+  clouds.name = 'clouds';
+  clouds.frustumCulled = false;
+  const dummy = new THREE.Object3D();
+  let idx = 0;
+  function addPuff(x, y, z, sx, sy, sz, rot) {
+    if (idx >= total) return;
+    dummy.position.set(x, y, z);
+    dummy.scale.set(sx, sy, sz);
+    dummy.rotation.set(rot * 0.3, rot, rot * 0.7);
+    dummy.updateMatrix();
+    clouds.setMatrixAt(idx, dummy.matrix);
+    idx++;
   }
-  for (let bank = 0; bank < 26; bank += 1) {
-    const angle = rnd.range(0, Math.PI * 2);
-    const reach = rnd.range(280, 900);
-    clusters.push({
-      x: Math.cos(angle) * reach,
-      y: rnd.range(-4, 44),
-      z: Math.sin(angle) * reach - 40,
-      puffs: rnd.int(2, 4),
-      spread: rnd.range(28, 62),
-    });
-  }
-
-  const total = clusters.reduce((sum, c) => sum + c.puffs, 0);
-  const cloudMesh = new THREE.InstancedMesh(puffGeometry, cloudMaterial, total);
-  cloudMesh.name = 'clouds';
-  const matrix = new THREE.Matrix4();
-  const position = new THREE.Vector3();
-  const quat = new THREE.Quaternion();
-  const scale = new THREE.Vector3();
-  let index = 0;
-  for (const cloud of clusters) {
-    for (let i = 0; i < cloud.puffs; i += 1) {
-      position.set(
-        cloud.x + rnd.range(-cloud.spread, cloud.spread),
-        cloud.y + rnd.range(-2.4, 2.4),
-        cloud.z + rnd.range(-cloud.spread * 0.7, cloud.spread * 0.7),
+  for (let i = 0; i < 44; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const rad = rnd.range(170, 720);
+    const x = Math.cos(ang) * rad;
+    const z = Math.sin(ang) * rad;
+    const y = rnd.range(78, 220);
+    const n = 3 + Math.floor(rnd() * 4);
+    const spread = rnd.range(16, 34);
+    for (let p = 0; p < n; p++) {
+      addPuff(
+        x + rnd.range(-spread, spread),
+        y + rnd.range(-3, 3),
+        z + rnd.range(-spread, spread),
+        rnd.range(8, 22),
+        rnd.range(3, 7),
+        rnd.range(8, 22),
+        rnd() * Math.PI
       );
-      quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd.range(-0.25, 0.25));
-      scale.set(
-        rnd.range(cloud.spread * 0.9, cloud.spread * 2.1),
-        rnd.range(2.2, 6.4),
-        rnd.range(cloud.spread * 0.55, cloud.spread * 1.2),
-      );
-      matrix.compose(position, quat, scale);
-      cloudMesh.setMatrixAt(index, matrix);
-      index += 1;
     }
   }
-  cloudMesh.instanceMatrix.needsUpdate = true;
-  cloudMesh.frustumCulled = false;
-  group.add(cloudMesh);
+  for (let i = 0; i < 26; i++) {
+    const ang = rnd() * Math.PI * 2;
+    const rad = rnd.range(280, 900);
+    const x = Math.cos(ang) * rad;
+    const z = Math.sin(ang) * rad;
+    const y = rnd.range(-4, 44);
+    const n = 2 + Math.floor(rnd() * 3);
+    const spread = rnd.range(28, 62);
+    for (let p = 0; p < n; p++) {
+      addPuff(
+        x + rnd.range(-spread, spread),
+        y + rnd.range(-2, 2),
+        z + rnd.range(-spread, spread),
+        rnd.range(14, 36),
+        rnd.range(4, 9),
+        rnd.range(14, 36),
+        rnd() * Math.PI
+      );
+    }
+  }
+  clouds.instanceMatrix.needsUpdate = true;
+  group.add(clouds);
 
-  scene.fog = new THREE.Fog(0xdcecf6, 190, 1250);
+  scene.fog = new THREE.Fog(0xdcecf6, 190, 1250); // soft spring haze
 
-  let clock = 0;
-  return {
-    group,
-    sun,
-    sunDirection,
-    sea,
-    update(dt) {
-      clock += dt;
-      seaMaterial.uniforms.time.value = clock;
-      // One shared drift for the whole cloud deck: cheap, and reads as a slow wind.
-      cloudMesh.position.x = (cloudMesh.position.x + dt * 0.6) % 120;
-      sun.intensity = 3.02 + Math.sin(clock * 0.4) * 0.04;
-    },
+  let time = 0;
+  const update = (dt) => {
+    time += dt;
+    seaMat.uniforms.time.value = time;
+    clouds.position.x += 0.6 * dt;
+    if (clouds.position.x > 120) clouds.position.x -= 120;
+    sunLight.intensity = 3.02 + Math.sin(time * 0.7) * 0.04;
   };
+
+  return { group, sun: sunLight, sunDirection: sunDir, sea, update };
 }

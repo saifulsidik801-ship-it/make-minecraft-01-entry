@@ -1,166 +1,79 @@
-// Boot: renderer, scene, camera, sky, game, input. The page's only entry point.
+// main.js — entry point for Sakura Hollow.
+// Builds the renderer, scene and camera, wires the HUD and the game, then
+// either runs the live loop or — when opened with ?shot=<name> — stages one
+// screenshot, renders a few settling frames, raises window.__shotReady and
+// STOPS. That freeze is deliberate: the render script screenshots the exact
+// frame the game settled on, with no animation racing the capture.
 
 import * as THREE from '../vendor/three.module.min.js';
-import { DEFAULT_SEED, STEP, VIEW } from './config.js';
-import { createAudio } from './audio.js';
+import { STEP, DEFAULT_SEED, VIEW, TITLE } from './config.js';
 import { createHud } from './hud.js';
-import { createSky } from './sky.js';
-import { Game } from './game.js';
-import { stageShot } from './shots.js';
+import { createGame } from './game.js';
+import { applyShot, SHOTS } from './shots.js';
+
+document.title = `${TITLE} — a floating sakura village`;
 
 const params = new URLSearchParams(window.location.search);
-const seed = Number.parseInt(params.get('seed') ?? '', 10);
-const shot = params.get('shot');
-const worldSeed = Number.isFinite(seed) ? seed : DEFAULT_SEED;
+const shotName = params.get('shot');
+const seed = Number(params.get('seed')) || DEFAULT_SEED;
 
-const canvas = document.getElementById('scene');
-const renderer = new THREE.WebGLRenderer({
-  canvas,
-  antialias: true,
-  powerPreference: 'high-performance',
-});
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.22;
+renderer.toneMappingExposure = 1.05;
+renderer.domElement.id = 'game-canvas';
+document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(VIEW.fov, window.innerWidth / window.innerHeight, VIEW.near, VIEW.far);
-camera.position.set(0, 50, 64);
 
-const sky = createSky(scene, worldSeed);
-const hud = createHud();
-const audio = createAudio();
-const game = new Game({ scene, camera, hud, audio, seed: worldSeed });
+const hud = createHud(document.getElementById('app'));
+const game = createGame({ scene, camera, canvas: renderer.domElement, hud, seed });
 window.__game = game;
 
-game.onEnd = () => {
-  if (document.pointerLockElement) document.exitPointerLock();
-};
-
-/* ------------------------------------------------------------------ input */
-
-const keys = new Set();
-
-const input = () => ({
-  forward: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
-  right: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
-  jump: keys.has('Space'),
-});
-
-const activate = () => {
-  if (game.mode === 'title') game.start();
-  else if (game.mode === 'won' || game.mode === 'lost') game.restart();
-  else if (!document.pointerLockElement) canvas.requestPointerLock();
-};
-
-document.getElementById('overlay-button').addEventListener('click', (event) => {
-  event.stopPropagation();
-  activate();
-});
-
-canvas.addEventListener('mousedown', (event) => {
-  audio.ensure();
-  if (game.mode !== 'play') {
-    activate();
-    return;
-  }
-  if (document.pointerLockElement !== canvas) {
-    canvas.requestPointerLock();
-    return;
-  }
-  if (event.button === 0) game.primary();
-  if (event.button === 2) game.secondary();
-});
-
-canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-
-document.addEventListener('mousemove', (event) => {
-  if (document.pointerLockElement !== canvas || game.mode !== 'play') return;
-  game.player.yaw -= event.movementX * 0.0027;
-  game.player.pitch = Math.max(-1.45, Math.min(1.45, game.player.pitch - event.movementY * 0.0025));
-});
-
-document.addEventListener('pointerlockchange', () => {
-  document.body.classList.toggle('locked', document.pointerLockElement === canvas);
-});
-
-window.addEventListener('keydown', (event) => {
-  if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
-  keys.add(event.code);
-
-  if (event.repeat) return;
-
-  if (event.code === 'KeyF' || event.code === 'KeyG') {
-    game.flipGravity();
-    return;
-  }
-  if (event.code === 'KeyV') {
-    game.toggleView();
-    return;
-  }
-  if (event.code === 'KeyM') {
-    const silent = audio.toggleMute();
-    hud.banner(silent ? 'Sound off' : 'Sound on', 1.1);
-    return;
-  }
-  if (event.code === 'KeyR') {
-    game.restart();
-    return;
-  }
-  if (event.code === 'Escape') {
-    keys.clear();
-    return;
-  }
-  if (/^Digit[1-7]$/.test(event.code)) {
-    game.selectSlot(Number.parseInt(event.code.slice(5), 10) - 1);
-    return;
-  }
-  if (event.code === 'Enter' && game.mode !== 'play') activate();
-});
-
-window.addEventListener('keyup', (event) => {
-  keys.delete(event.code);
-});
-
-window.addEventListener('blur', () => keys.clear());
-
-window.addEventListener('resize', () => {
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-});
-
-/* ------------------------------------------------------------------ staging + loop */
-
-const staged = shot !== null && ['title', 'play', 'flip', 'hunt'].includes(shot);
-if (staged) {
-  document.body.dataset.shot = shot;
-  stageShot(game, shot);
-}
-
-const clock = new THREE.Clock();
-let frames = 0;
-
-function frame() {
-  const dt = Math.min(clock.getDelta(), 0.05);
-
-  const live = staged ? { forward: 0, right: 0, jump: false } : input();
-  sky.update(dt);
-  game.update(dt, live);
-  hud.tick(dt);
+function render() {
   renderer.render(scene, camera);
-
-  frames += 1;
-  if (staged && frames === 4) {
-    window.__shotReady = true;
-    // Freeze the page: a static frame is enough for the capture and leaves the main thread idle.
-    return;
-  }
-  if (!(staged && frames >= 4)) requestAnimationFrame(frame);
 }
 
-frame();
+if (shotName && SHOTS.includes(shotName)) {
+  // ---- screenshot mode: settle, frame, freeze ----
+  const shot = applyShot(game, shotName);
+  for (let i = 0; i < 12; i++) game.update(STEP);
+  if (shot.camera) shot.camera(camera);
+  render();
+  // One extra settle pass so shadows and the crystal bob are stable.
+  for (let i = 0; i < 4; i++) game.update(STEP);
+  if (shot.camera) shot.camera(camera);
+  render();
+  window.__shot = shotName;
+  window.__shotReady = true;
+} else {
+  // ---- live mode ----
+  let last = performance.now();
+  let acc = 0;
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+  const loop = (now) => {
+    requestAnimationFrame(loop);
+    let dt = (now - last) / 1000;
+    last = now;
+    if (dt > 0.25) dt = 0.25; // tab was hidden; don't simulate a landslide
+    acc += dt;
+    let steps = 0;
+    while (acc >= STEP && steps < 5) {
+      game.update(STEP);
+      acc -= STEP;
+      steps++;
+    }
+    if (steps === 5) acc = 0;
+    render();
+  };
+  requestAnimationFrame(loop);
+}

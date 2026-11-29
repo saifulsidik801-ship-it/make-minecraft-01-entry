@@ -1,70 +1,30 @@
-// Sakura Hollow, built a block at a time from a seed. A floating oval of green terraces held up by
-// striated grey cliffs; a five-tier pagoda on the high court, smaller shrines on either hand, a
-// spire pagoda near the south rim, cherry groves everywhere, a stone path with lanterns, a plaza
-// with a fountain, a yellow rapeseed terrace, ponds, and little islets drifting in the blue.
-
-import { CLOUD_SEA_Y } from './config.js';
-import { BLOCK } from './blocks.js';
-import { createRandom } from './random.js';
+import { AIR, BLOCK, defOf, idOf } from './blocks.js';
 import { World } from './world.js';
-
-const AIR = 0;
+import { createRandom } from './random.js';
+import { CLOUD_SEA_Y } from './config.js';
 
 const CX = 0;
 const CZ = -2;
 const RX = 44;
 const RZ = 34;
-
 const SPAWN_Z = 31;
 const PLATEAU = 34;
 const COURT = 35;
 
-/** Every hall on the isle: centre x, floor height, centre z, tiers, plinth half-width. */
-const BUILDINGS = [
-  [0, COURT, -8, 5, 7],
-  [-26, 30, -2, 2, 4],
-  [24, 30, -2, 2, 4],
-  [15, 31, 22, 3, 5],
-];
-
-const at = (x, y, z, id, capDir = 1, world) => {
-  world.set(Math.round(x), Math.round(y), Math.round(z), id, capDir);
-};
-
-/** A readable pseudo-noise from coordinates, stable for any seed. */
 function grain(x, z, salt = 0) {
-  let h = Math.imul(x * 374761393 + z * 668265263 + salt * 1274126177, 1274126177);
-  h ^= h >>> 13;
-  return ((h >>> 0) % 10000) / 10000;
+  let h = Math.imul((x | 0) * 374761393 + (z | 0) * 668265263 + (salt | 0) * 1274126177, 0x94d049bb);
+  h = (h ^ (h >>> 15)) >>> 0;
+  return h / 4294967296;
 }
 
 function oval(x, z, cx, cz, rx, rz) {
-  const nx = (x - cx) / rx;
-  const nz = (z - cz) / rz;
-  return nx * nx + nz * nz;
+  return Math.pow((x - cx) / rx, 2) + Math.pow((z - cz) / rz, 2);
 }
 
-/** Height of the natural ground before anything is planted on it. */
-function baseHeight(x, z) {
-  const nx = x / RX;
-  const nz = (z - CZ) / RZ;
-  const r = Math.min(1.25, Math.hypot(nx, nz));
-  let h = 34.8 - 10.8 * Math.pow(r, 1.42);
-  if (z < -16) h += Math.min(6, (-16 - z) * 0.34);
-
-  if (Math.abs(x) <= 12 && z >= -4 && z <= 13) h = PLATEAU;
-  if (Math.abs(x) <= 10 && z >= -16 && z <= -3) h = COURT;
-  if (oval(x, z, -27, 10, 10, 8) <= 1) h = 27;
-  if (oval(x, z, 24, -2, 8, 7) <= 1) h = 30;
-  if (oval(x, z, -26, -2, 8, 7) <= 1) h = 30;
-  if (oval(x, z, 15, 22, 9, 8) <= 1) h = 31;
-  if (oval(x, z, -31, 16, 6, 5) <= 1) h = 26;
-
-  return Math.round(h);
+function pathHeight(z) {
+  // stair from plaza down to the south rim
+  return PLATEAU - Math.round((z - 12) * 9 / 20);
 }
-
-/** The stone stair that climbs from the south rim to the plaza. */
-const pathHeight = (z) => PLATEAU - Math.round((z - 12) * 9 / 20);
 
 function pathColumn(x, z) {
   return Math.abs(x) <= 2 && z >= 12 && z <= 32;
@@ -74,691 +34,639 @@ function reserved(x, z) {
   if (pathColumn(x, z)) return true;
   if (Math.abs(x) <= 12 && z >= -4 && z <= 13) return true;
   if (Math.abs(x) <= 10 && z >= -16 && z <= -3) return true;
-  if (oval(x, z, -27, 10, 11, 9) <= 1) return true;
-  if (oval(x, z, 15, 22, 10, 9) <= 1) return true;
-  if (oval(x, z, -26, -2, 9, 8) <= 1) return true;
-  if (oval(x, z, 24, -2, 9, 8) <= 1) return true;
-  if (oval(x, z, -31, 16, 7, 6) <= 1) return true;
-  if (z >= 12 && z <= 17 && Math.abs(x) <= 7) return true; // torii and entry
+  if (x >= -34 && x <= -18 && z >= 8 && z <= 24) return true;
+  if (Math.abs(x + 26) <= 5 && Math.abs(z + 2) <= 5) return true;
+  if (Math.abs(x - 24) <= 5 && Math.abs(z + 2) <= 5) return true;
+  if (Math.abs(x - 15) <= 6 && Math.abs(z - 22) <= 6) return true;
+  if (Math.abs(x + 31) <= 6 && Math.abs(z - 16) <= 6) return true;
+  if (Math.abs(x) <= 7 && z >= 12 && z <= 17) return true;
   return false;
+}
+
+function baseHeight(x, z) {
+  let h;
+  if (Math.abs(x) <= 12 && z >= -4 && z <= 13) h = PLATEAU;
+  else if (Math.abs(x) <= 10 && z >= -16 && z <= -3) h = COURT;
+  else if (x >= -34 && x <= -18 && z >= 8 && z <= 24) h = 27;
+  else if ((Math.abs(x + 26) <= 5 && Math.abs(z + 2) <= 5) || (Math.abs(x - 24) <= 5 && Math.abs(z + 2) <= 5)) h = 30;
+  else if (Math.abs(x - 15) <= 6 && Math.abs(z - 22) <= 6) h = 31;
+  else if (Math.abs(x + 31) <= 6 && Math.abs(z - 16) <= 6) h = 26;
+  else {
+    const r = oval(x, z, CX, CZ, RX, RZ);
+    h = 34.8 - r * 18;
+    if (z < -16) {
+      const t = Math.min(1, (-16 - z) / 18);
+      h += t * 6;
+    }
+  }
+  if (pathColumn(x, z)) h = pathHeight(z);
+  return Math.round(h);
 }
 
 function topId(x, z, r) {
-  if (r > 0.9 && grain(x, z, 7) > 0.42) return BLOCK.cliff;
-  const roll = grain(x, z, 3);
-  if (roll > 0.83) return BLOCK.moss;
-  if (roll > 0.76) return BLOCK.dirt;
-  return BLOCK.grass;
+  if (r > 0.9 && grain(x, z, 7) > 0.4) return idOf('cliff');
+  const g = grain(x, z, 1);
+  if (g < 0.15) return idOf('moss');
+  if (g < 0.35) return idOf('dirt');
+  return idOf('grass');
 }
 
-// ---------------------------------------------------------------- terrain
-
-function fillIsland(world) {
-  for (let x = -RX; x <= RX; x += 1) {
-    for (let z = CZ - RZ; z <= CZ + RZ; z += 1) {
-      const r = Math.sqrt(oval(x, z, CX, CZ, RX, RZ));
+function fillIsland(world, rnd) {
+  for (let x = -RX; x <= RX; x++) {
+    for (let z = -RZ; z <= RZ; z++) {
+      const r = oval(x, z, CX, CZ, RX, RZ);
       if (r > 1) continue;
-
-      let top = baseHeight(x, z);
-      if (pathColumn(x, z)) top = pathHeight(z);
-
-      // Ragged underside: deep in the middle, thinning to the rim.
-      const depth = 9 + Math.round(4 * (1 - Math.min(1, r))) + (grain(x, z, 11) > 0.6 ? 1 : 0);
-      const bottom = Math.max(CLOUD_SEA_Y + 8, top - depth);
-
-      for (let y = top; y >= bottom; y -= 1) {
-        const d = top - y;
+      let h;
+      if (pathColumn(x, z)) h = pathHeight(z);
+      else h = baseHeight(x, z);
+      const depth = 9 + Math.floor(grain(x, z, 2) * 5);
+      const bottom = Math.max(CLOUD_SEA_Y + 8, h - depth);
+      for (let y = bottom; y <= h; y++) {
         let id;
-        if (pathColumn(x, z) && y === top) id = BLOCK.path;
-        else if (d === 0) id = topId(x, z, r);
-        else if (d <= 2) id = BLOCK.dirt;
-        else if (y <= bottom + 1) id = BLOCK.cliff;
-        else id = grain(x + y, z, 5) > 0.58 ? BLOCK.cliff : BLOCK.stone;
-        at(x, y, z, id, 1, world);
-      }
-
-      // Hanging roots and moss under the rim.
-      if (bottom < SPAWN_Z && grain(x, z, 13) > 0.93) {
-        const drop = 1 + Math.floor(grain(x, z, 17) * 3);
-        for (let k = 1; k <= drop; k += 1) {
-          at(x, bottom - k, z, k === drop ? BLOCK.moss : BLOCK.cliff, -1, world);
+        if (y === h) {
+          id = pathColumn(x, z) ? idOf('path') : topId(x, z, r);
+        } else if (y >= h - 2) {
+          id = idOf('dirt');
+        } else if (y === bottom) {
+          id = idOf('cliff');
+        } else {
+          id = grain(x, y, z + 3) > 0.5 ? idOf('cliff') : idOf('stone');
         }
+        world.set(x, y, z, id, 1);
+      }
+      if (r > 0.82 && grain(x, z, 9) > 0.6) {
+        const yy = h - 1 - Math.floor(grain(x, z, 10) * 2);
+        if (yy > bottom && world.get(x, yy, z) === AIR) world.set(x, yy, z, idOf('moss'), -1);
       }
     }
   }
 }
 
-/** Cut a flat roof under the south rim for the flipped walk and hang lanterns there. */
 function carveUnderShelf(world) {
-  for (let x = -14; x <= 14; x += 1) {
-    for (let z = 11; z <= 32; z += 1) {
-      const lowest = 14;
-      for (let y = 8; y < 18; y += 1) world.set(x, y, z, AIR);
-      at(x, 18, z, world.isAir(x, 18, z) ? BLOCK.cliff : world.get(x, 18, z), -1, world);
-      // A stone fascia around the shelf so it reads as built, not torn.
-      if (Math.abs(x) === 14 || z === 11 || z === 32) {
-        for (let y = lowest; y <= 18; y += 1) at(x, y, z, BLOCK.cliff, -1, world);
+  for (let x = -14; x <= 14; x++) {
+    for (let z = 11; z <= 32; z++) {
+      for (let y = 8; y <= 17; y++) world.set(x, y, z, AIR, 1);
+      world.set(x, 18, z, idOf('cliff'), -1);
+    }
+  }
+  for (let y = 8; y <= 18; y++) {
+    for (let z = 11; z <= 32; z++) {
+      world.set(-15, y, z, idOf('stone'), 1);
+      world.set(15, y, z, idOf('stone'), 1);
+    }
+    for (let x = -14; x <= 14; x++) {
+      world.set(x, y, 10, idOf('stone'), 1);
+      world.set(x, y, 33, idOf('stone'), 1);
+    }
+  }
+  for (let x = -12; x <= 12; x += 4) {
+    for (let z = 13; z <= 30; z += 5) {
+      if (grain(x, z, 5) > 0.5) {
+        world.set(x, 17, z, idOf('lantern'), -1);
+        world.set(x, 16, z, idOf('sakuraleaves'), -1);
       }
     }
   }
-  for (let x = -8; x <= 8; x += 4) {
-    at(x, 17, 20, BLOCK.lantern, -1, world);
-    if (x !== 0) at(x, 17, 27, BLOCK.lantern, -1, world);
-  }
-  for (let i = 0; i < 12; i += 1) {
-    const x = -12 + Math.round(grain(i, 2, 21) * 24);
-    const z = 13 + Math.round(grain(i, 3, 23) * 18);
-    at(x, 16, z, BLOCK.sakuraleaves, -1, world);
-  }
-}
-
-// ---------------------------------------------------------------- paving
-
-function clearAbove(world, x, z, from, height = 6) {
-  for (let y = from; y <= from + height; y += 1) world.set(x, y, z, AIR);
 }
 
 function pave(world) {
-  // Plaza floor.
-  for (let x = -12; x <= 12; x += 1) {
-    for (let z = -4; z <= 13; z += 1) {
-      if (oval(x, z, 0, 4, 13, 10) > 1.05) continue;
-      world.set(x, PLATEAU, z, BLOCK.path, 1);
-      const under = world.get(x, PLATEAU - 1, z);
-      if (under === AIR) world.set(x, PLATEAU - 1, z, BLOCK.statue, 1);
-      clearAbove(world, x, z, PLATEAU + 1, 4);
-    }
-  }
-
-  // The rainbow stair south to the rim.
-  for (let z = 12; z <= 32; z += 1) {
-    const y = pathHeight(z);
-    for (let x = -2; x <= 2; x += 1) {
-      world.set(x, y, z, Math.abs(x) === 2 ? BLOCK.statue : BLOCK.path, 1);
-      clearAbove(world, x, z, y + 1, 5);
-      // Kerbs and a moss edge.
-      if (Math.abs(x) === 3) {
-        world.set(x, y, z, BLOCK.moss, 1);
-        clearAbove(world, x, z, y + 1, 4);
+  for (let x = -14; x <= 14; x++) {
+    for (let z = -6; z <= 15; z++) {
+      if (oval(x, z, 0, 5, 14, 10) <= 1) {
+        const y = PLATEAU;
+        world.set(x, y, z, idOf('path'), 1);
+        for (let yy = y + 1; yy <= y + 6; yy++) world.set(x, yy, z, AIR, 1);
       }
     }
   }
-
-  // A short stair from the plaza up to the court between the pagoda and the gate.
-  for (let z = -3; z <= 0; z += 1) {
-    for (let x = -4; x <= 4; x += 1) {
-      world.set(x, COURT, z, BLOCK.path, 1);
-      clearAbove(world, x, z, COURT + 1, 3);
+  for (let z = 12; z <= 32; z++) {
+    for (let x = -2; x <= 2; x++) {
+      const y = pathHeight(z);
+      world.set(x, y, z, idOf('path'), 1);
+      for (let yy = y + 1; yy <= y + 4; yy++) world.set(x, yy, z, AIR, 1);
+    }
+    for (const x of [-3, 3]) {
+      const y = pathHeight(z);
+      world.set(x, y, z, idOf('statue'), 1);
+    }
+  }
+  for (let z = -3; z <= -1; z++) {
+    for (let x = -2; x <= 2; x++) {
+      const y = COURT - (z + 3);
+      world.set(x, y, z, idOf('path'), 1);
+      for (let yy = y + 1; yy <= y + 4; yy++) world.set(x, yy, z, AIR, 1);
     }
   }
 }
 
-/** A three-wide walkway laid over the terrain, used for shrine approaches. */
-function trail(world, ax, az, bx, bz) {
-  const steps = Math.max(2, Math.round(Math.hypot(bx - ax, bz - az)));
-  for (let i = 0; i <= steps; i += 1) {
+function paveRoute(world, ax, az, bx, bz) {
+  const steps = Math.max(1, Math.max(Math.abs(bx - ax), Math.abs(bz - az)));
+  for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const x = Math.round(ax + (bx - ax) * t);
     const z = Math.round(az + (bz - az) * t);
-    const y = baseHeight(x, z);
-    for (let dx = -1; dx <= 1; dx += 1) {
-      const cx = x + dx;
-      world.set(cx, y, z, BLOCK.path, 1);
-      clearAbove(world, cx, z, y + 1, 5);
+    for (let w = -1; w <= 1; w++) {
+      let px, pz;
+      if (Math.abs(bx - ax) >= Math.abs(bz - az)) {
+        px = x;
+        pz = z + w;
+      } else {
+        px = x + w;
+        pz = z;
+      }
+      const ground = baseHeight(px, pz);
+      world.set(px, ground, pz, idOf('path'), 1);
+      for (let yy = ground + 1; yy <= ground + 3; yy++) world.set(px, yy, pz, AIR, 1);
     }
   }
 }
 
-function trails(world) {
-  trail(world, 9, 4, 22, 1);
-  trail(world, 20, -1, 23, -2);
-  trail(world, -9, 4, -24, 0);
-  trail(world, -23, -1, -25, -2);
-  trail(world, -9, 8, -24, 9);
-  trail(world, -22, 10, -26, 11);
-  trail(world, 3, 22, 9, 23);
-  trail(world, -8, 14, -10, 10);
-  trail(world, 10, 12, 22, 10);
-  trail(world, 20, 8, 26, 8);
+function trails(world, rnd) {
+  const routes = [
+    [0, 0, -26, -2],
+    [0, 0, 24, -2],
+    [0, 0, 15, 22],
+    [-26, -2, -31, 16],
+    [24, -2, 15, 22],
+    [0, 0, 0, 12],
+    [-26, -2, -14, 10],
+    [24, -2, 14, 10],
+    [0, 12, -6, 21],
+    [0, 12, 6, 26],
+  ];
+  for (const r of routes) paveRoute(world, r[0], r[1], r[2], r[3]);
 }
-
-// ---------------------------------------------------------------- architecture
 
 function lantern(world, x, ground, z) {
-  at(x, ground, z, BLOCK.statue, 1, world);
-  at(x, ground + 1, z, BLOCK.statue, 1, world);
-  at(x, ground + 2, z, BLOCK.lantern, 1, world);
-  at(x, ground + 3, z, BLOCK.ridge, 1, world);
-  at(x, ground + 4, z, BLOCK.ridge, 1, world);
+  world.set(x, ground, z, idOf('statue'), 1);
+  world.set(x, ground + 1, z, idOf('statue'), 1);
+  world.set(x, ground + 2, z, idOf('lantern'), 1);
+  world.set(x, ground + 3, z, idOf('ridge'), 1);
+  world.set(x, ground + 4, z, idOf('ridge'), 1);
 }
 
-function roof(world, cx, y, cz, half, id = BLOCK.roof) {
-  for (let x = -half; x <= half; x += 1) {
-    for (let z = -half; z <= half; z += 1) {
-      if (Math.abs(x) === half && Math.abs(z) === half) continue;
-      at(cx + x, y, cz + z, id, 1, world);
+function roof(world, cx, y, half, zc, isTop) {
+  for (let dx = -half - 1; dx <= half + 1; dx++) {
+    for (let dz = -half - 1; dz <= half + 1; dz++) {
+      world.set(cx + dx, y, zc + dz, idOf('roof'), 1);
     }
+  }
+  for (const [dx, dz] of [[-half - 1, -half - 1], [half + 1, -half - 1], [-half - 1, half + 1], [half + 1, half + 1]]) {
+    world.set(cx + dx, y + 1, zc + dz, idOf('gold'), 1);
+    world.set(cx + dx, y, zc + dz, idOf('ridge'), 1);
+  }
+  if (isTop) {
+    world.set(cx, y + 1, zc, idOf('gold'), 1);
   }
 }
 
-function pagodaRoof(world, cx, y, cz, half) {
-  roof(world, cx, y, cz, half);
-  roof(world, cx, y + 1, cz, half - 1, BLOCK.roof);
-  // Upturned eaves at the four corners.
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      at(cx + sx * half, y + 1, cz + sz * half, BLOCK.ridge, 1, world);
-      at(cx + sx * (half + 1), y + 1, cz + sz * half, BLOCK.roof, 1, world);
-      at(cx + sx * half, y + 1, cz + sz * (half + 1), BLOCK.roof, 1, world);
-      at(cx + sx * (half + 1), y + 2, cz + sz * (half + 1), BLOCK.ridge, 1, world);
-      at(cx + sx * (half + 1), y, cz + sz * (half + 1), BLOCK.gold, 1, world);
-    }
-  }
-  // A gold finial on the ridge line.
-  at(cx, y + 2, cz, BLOCK.gold, 1, world);
-  at(cx, y + 3, cz, BLOCK.gold, 1, world);
-}
-
-/** A wall cell that is left open, so a hall is seen from the path and walked into. */
 function tierOpening(dx, dz, k, half, height) {
-  const inView = k >= 1 && k <= Math.min(2, height - 2);
-  const corner = Math.abs(dx) === half && Math.abs(dz) === half;
-  if (corner) return false;
-  // South face: a three-wide doorway down to the floor.
-  if (dz === half && Math.abs(dx) <= 1 && k <= 1) return true;
-  if (!inView) return false;
-  // Window bays in the middle of every face, and paired side lights on the long faces.
-  if (Math.abs(dz) === half && Math.abs(dx) <= 1) return true;
-  if (Math.abs(dx) === half && Math.abs(dz) <= 1) return true;
-  if (Math.abs(dz) === half && Math.abs(dx) === half - 2) return true;
-  if (Math.abs(dx) === half && Math.abs(dz) === half - 2) return true;
+  const onSouth = dz === half;
+  const onNorth = dz === -half;
+  const onEast = dx === half;
+  const onWest = dx === -half;
+  if (onSouth && k === 0 && Math.abs(dx) <= 1) return true;
+  if ((onEast || onWest) && k === 1 && Math.abs(dz) <= 1 && dz !== 0) return true;
+  if (onNorth && k === 1 && Math.abs(dx) <= 1 && dx !== 0) return true;
+  if (onSouth && k === 2 && Math.abs(dx) === half - 1) return true;
   return false;
 }
 
-function pagodaTier(world, cx, y, cz, half, height) {
-  for (let x = -half; x <= half; x += 1) {
-    for (let z = -half; z <= half; z += 1) {
-      const edge = Math.abs(x) === half || Math.abs(z) === half;
-      if (!edge) continue;
-      const corner = Math.abs(x) === half && Math.abs(z) === half;
-      for (let k = 0; k < height; k += 1) {
-        if (tierOpening(x, z, k, half, height)) continue;
-        let id = BLOCK.plaster;
-        if (corner) id = BLOCK.vermillion;
-        if (k === 0 || k === height - 1) id = BLOCK.darkwood;
-        if (k === 2 && !corner && (x + z) % 3 === 0) id = BLOCK.gold;
-        at(cx + x, y + k, cz + z, id, 1, world);
-      }
-      // Balcony rail.
-      if (z === half || x === half) at(cx + x, y + height - 1, cz + z, BLOCK.darkwood, 1, world);
-    }
-  }
-  // A cedar lintel over the doorway and gold posts either side of it.
-  for (let x = -1; x <= 1; x += 1) at(cx + x, y + 2, cz + half, BLOCK.darkwood, 1, world);
-  for (const side of [-1, 1]) {
-    for (let k = 0; k <= 2; k += 1) at(cx + side * 2, y + k, cz + half, BLOCK.gold, 1, world);
-  }
-}
-
-/** Lay a mat floor inside the walls, replacing whatever the plinth left there. */
 function tatamiFloor(world, cx, floorY, cz, half) {
-  const n = half - 1;
-  for (let x = -n; x <= n; x += 1) {
-    for (let z = -n; z <= n; z += 1) {
-      const trim = Math.abs(x) === n || Math.abs(z) === n;
-      at(cx + x, floorY, cz + z, trim ? BLOCK.darkwood : BLOCK.tatami, 1, world);
+  for (let dx = -half + 1; dx <= half - 1; dx++) {
+    for (let dz = -half + 1; dz <= half - 1; dz++) {
+      world.set(cx + dx, floorY, cz + dz, idOf('tatami'), 1);
     }
+  }
+  for (let dx = -half; dx <= half; dx++) {
+    world.set(cx + dx, floorY, cz - half, idOf('darkwood'), 1);
+    world.set(cx + dx, floorY, cz + half, idOf('darkwood'), 1);
+  }
+  for (let dz = -half + 1; dz <= half - 1; dz++) {
+    world.set(cx - half, floorY, cz + dz, idOf('darkwood'), 1);
+    world.set(cx + half, floorY, cz + dz, idOf('darkwood'), 1);
   }
 }
 
-/**
- * A lived-in hall: mats, a low table with its tea set and cushions, hanging lanterns, a scroll
- * alcove, a shelf of jars and a rolled futon. Everything sits inside the walls, so it reads
- * through the open windows and the doorway from the path.
- */
 function furnishHall(world, cx, floorY, cz, half) {
-  const n = half - 1;
-  if (n < 1) return;
   tatamiFloor(world, cx, floorY, cz, half);
-  for (let y = floorY + 1; y <= floorY + 4; y += 1) {
-    for (let x = -n; x <= n; x += 1) {
-      for (let z = -n; z <= n; z += 1) world.set(cx + x, y, cz + z, AIR);
+  for (let k = 1; k <= 5; k++) {
+    for (let dx = -half + 1; dx <= half - 1; dx++) {
+      for (let dz = -half + 1; dz <= half - 1; dz++) {
+        world.set(cx + dx, floorY + k, cz + dz, AIR, 1);
+      }
     }
   }
-
-  const wide = n >= 5;
-  const tx = cx;
-  const tz = cz - (wide ? 2 : 1);
-  const span = wide ? 1 : 0;
-
-  // Low table, tea pot and cushions.
-  for (let x = -span; x <= span; x += 1) {
-    for (let z = -span; z <= span; z += 1) at(tx + x, floorY + 1, tz + z, BLOCK.darkwood, 1, world);
+  const tx = cx, tz = cz;
+  world.set(tx, floorY + 1, tz, idOf('darkwood'), 1);
+  world.set(tx, floorY + 2, tz, idOf('gold'), 1);
+  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    world.set(cx + dx, floorY + 1, cz + dz, idOf('vermillion'), 1);
   }
-  at(tx, floorY + 2, tz, BLOCK.gold, 1, world);
-  at(tx - span - 1, floorY + 1, tz, BLOCK.vermillion, 1, world);
-  at(tx + span + 1, floorY + 1, tz, BLOCK.vermillion, 1, world);
-  at(tx, floorY + 1, tz + span + 1, BLOCK.vermillion, 1, world);
-
-  // Tokonoma against the north wall: raised cedar shelf, paper scroll and a blossom vase.
-  for (let x = -1; x <= 1; x += 1) at(cx + x, floorY + 1, cz - n, BLOCK.darkwood, 1, world);
-  at(cx - 1, floorY + 2, cz - n, BLOCK.shoji, 1, world);
-  at(cx + 1, floorY + 2, cz - n, BLOCK.shoji, 1, world);
-  at(cx, floorY + 2, cz - n, BLOCK.blossom, 1, world);
-
-  // Shelf of jars on the west wall and a rolled futon along the east one.
-  at(cx - n, floorY + 1, cz + 1, BLOCK.darkwood, 1, world);
-  at(cx - n, floorY + 1, cz + 2, BLOCK.darkwood, 1, world);
-  at(cx - n, floorY + 2, cz + 1, BLOCK.gold, 1, world);
-  at(cx - n, floorY + 2, cz + 2, BLOCK.statue, 1, world);
-  for (let z = 1; z <= (wide ? 3 : 2); z += 1) at(cx + n, floorY + 1, cz + z, BLOCK.futon, 1, world);
-  at(cx + n, floorY + 1, cz, BLOCK.vermillion, 1, world);
-
-  // Hanging lanterns under the beams, and a low screen in the north-east corner.
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      at(cx + sx * (n - 1), floorY + 3, cz + sz * (n - 1), BLOCK.lantern, 1, world);
-    }
+  world.set(cx, floorY + 1, cz - half + 1, idOf('darkwood'), 1);
+  world.set(cx - 1, floorY + 2, cz - half + 1, idOf('shoji'), 1);
+  world.set(cx + 1, floorY + 2, cz - half + 1, idOf('shoji'), 1);
+  world.set(cx, floorY + 2, cz - half + 2, idOf('blossom'), 1);
+  world.set(cx - half + 1, floorY + 1, cz - 1, idOf('darkwood'), 1);
+  world.set(cx - half + 1, floorY + 2, cz - 1, idOf('gold'), 1);
+  world.set(cx - half + 1, floorY + 1, cz, idOf('statue'), 1);
+  for (let dx = 0; dx < 2; dx++) world.set(cx + half - 2, floorY + 1, cz + dx, idOf('futon'), 1);
+  for (const [dx, dz] of [[-half + 1, -half + 1], [half - 1, -half + 1], [-half + 1, half - 1], [half - 1, half - 1]]) {
+    world.set(cx + dx, floorY + 3, cz + dz, idOf('lantern'), -1);
   }
-  if (wide) {
-    at(cx + n - 1, floorY + 1, cz - n + 1, BLOCK.gold, 1, world);
-    at(cx + n - 1, floorY + 2, cz - n + 1, BLOCK.gold, 1, world);
+  if (half >= 5) {
+    world.set(cx + half - 2, floorY + 1, cz - half + 2, idOf('shoji'), 1);
+    world.set(cx + half - 2, floorY + 2, cz - half + 2, idOf('shoji'), 1);
   }
 }
 
-function pagoda(world, cx, base, cz, tiers, foot) {
-  // One-block stone plinth, level with the terrace so the doorway can be walked through.
-  for (let x = -foot; x <= foot; x += 1) {
-    for (let z = -foot; z <= foot; z += 1) {
-      at(cx + x, base, cz + z, BLOCK.statue, 1, world);
+function pagodaTier(world, cx, floorY, cz, half, height) {
+  for (let k = 0; k < height; k++) {
+    for (let dx = -half; dx <= half; dx++) {
+      for (let dz = -half; dz <= half; dz++) {
+        const onPerim = (Math.abs(dx) === half || Math.abs(dz) === half);
+        if (!onPerim) continue;
+        if (tierOpening(dx, dz, k, half, height)) {
+          world.set(cx + dx, floorY + k, cz + dz, AIR, 1);
+          continue;
+        }
+        let id = idOf('plaster');
+        if (Math.abs(dx) === half && Math.abs(dz) === half) id = idOf('vermillion');
+        if (k === 0 || k === height - 1) id = idOf('darkwood');
+        if (k === 1 && ((dx + dz + half * 2) % 3 === 0)) id = idOf('gold');
+        world.set(cx + dx, floorY + k, cz + dz, id, 1);
+      }
     }
   }
-  // A paved apron in front of the door.
-  for (let x = -3; x <= 3; x += 1) {
-    for (let z = 1; z <= 2; z += 1) {
-      at(cx + x, base, cz + foot + z, BLOCK.path, 1, world);
-      clearAbove(world, cx + x, cz + foot + z, base + 1, 4);
+  for (let dx = -half; dx <= half; dx++) {
+    world.set(cx + dx, floorY + height, cz - half, idOf('darkwood'), 1);
+    world.set(cx + dx, floorY + height, cz + half, idOf('darkwood'), 1);
+  }
+  for (let dz = -half + 1; dz <= half - 1; dz++) {
+    world.set(cx - half, floorY + height, cz + dz, idOf('darkwood'), 1);
+    world.set(cx + half, floorY + height, cz + dz, idOf('darkwood'), 1);
+  }
+  // interior air
+  for (let k = 0; k <= height; k++) {
+    for (let dx = -half + 1; dx <= half - 1; dx++) {
+      for (let dz = -half + 1; dz <= half - 1; dz++) {
+        world.set(cx + dx, floorY + k, cz + dz, AIR, 1);
+      }
     }
   }
+  furnishHall(world, cx, floorY, cz, half);
+}
 
-  let y = base + 1;
-  let half = foot - 1;
-  for (let tier = 0; tier < tiers; tier += 1) {
+function pagoda(world, cx, floorY, cz, tiers, half0) {
+  const plinthH = 2;
+  for (let k = 0; k < plinthH; k++) {
+    for (let dx = -half0 - 1; dx <= half0 + 1; dx++) {
+      for (let dz = -half0 - 1; dz <= half0 + 1; dz++) {
+        world.set(cx + dx, floorY - plinthH + k, cz + dz, idOf('statue'), 1);
+      }
+    }
+  }
+  for (let dx = -half0 - 2; dx <= half0 + 2; dx++) {
+    for (let dz = -half0 - 2; dz <= half0 + 2; dz++) {
+      if (world.get(cx + dx, floorY - plinthH, cz + dz) === AIR) {
+        world.set(cx + dx, floorY - plinthH, cz + dz, idOf('path'), 1);
+      }
+    }
+  }
+  let y = floorY;
+  let half = half0;
+  for (let t = 0; t < tiers; t++) {
     const height = 4;
     pagodaTier(world, cx, y, cz, half, height);
-    furnishHall(world, cx, y - 1, cz, half);
-    y += height;
-    pagodaRoof(world, cx, y, cz, half + 2);
-    y += 3;
-    half = Math.max(2, half - 1);
-    if (tier === tiers - 1) {
-      at(cx, y, cz, BLOCK.gold, 1, world);
-      at(cx, y + 1, cz, BLOCK.gold, 1, world);
-      at(cx, y + 2, cz, BLOCK.ridge, 1, world);
+    const isTop = (t === tiers - 1);
+    roof(world, cx, y + height, half, cz, isTop);
+    if (isTop) {
+      world.set(cx, y + height + 1, cz, idOf('gold'), 1);
+      world.set(cx, y + height + 2, cz, idOf('gold'), 1);
+      world.set(cx, y + height + 3, cz, idOf('ridge'), 1);
     }
+    y += height + 3;
+    half = Math.max(2, half - 1);
   }
 }
 
-function shrine(world, cx, base, cz) {
-  pagoda(world, cx, base, cz, 2, 4);
-  at(cx - 3, base + 1, cz + 4, BLOCK.lantern, 1, world);
-  at(cx + 3, base + 1, cz + 4, BLOCK.lantern, 1, world);
-  // Offering shelves flanking the approach, with a blossom bowl on each.
-  for (const side of [-1, 1]) {
-    at(cx + side * 2, base + 1, cz + 5, BLOCK.darkwood, 1, world);
-    at(cx + side * 2, base + 2, cz + 5, BLOCK.blossom, 1, world);
+function shrine(world, cx, floorY, cz, tiers, half) {
+  pagoda(world, cx, floorY, cz, tiers, half);
+  for (const sx of [-3, 3]) lantern(world, cx + sx, floorY, cz + half + 2);
+  for (const sx of [-2, 2]) {
+    world.set(cx + sx, floorY + 1, cz + half + 1, idOf('darkwood'), 1);
+    world.set(cx + sx, floorY + 2, cz + half + 1, idOf('blossom'), 1);
   }
 }
 
 function torii(world, cx, ground, cz) {
-  const h = 6;
-  for (const side of [-1, 1]) {
-    for (let k = 0; k < h; k += 1) {
-      at(cx + side * 4, ground + k, cz, BLOCK.vermillion, 1, world);
-    }
-    at(cx + side * 4, ground + 2, cz, BLOCK.gold, 1, world);
-    at(cx + side * 4, ground + 5, cz, BLOCK.ridge, 1, world);
+  for (let y = 0; y < 6; y++) {
+    world.set(cx - 3, ground + y, cz, idOf('vermillion'), 1);
+    world.set(cx + 3, ground + y, cz, idOf('vermillion'), 1);
   }
-  for (let x = -6; x <= 6; x += 1) at(cx + x, ground + h, cz, BLOCK.darkwood, 1, world);
-  for (let x = -5; x <= 5; x += 1) at(cx + x, ground + h - 2, cz, BLOCK.vermillion, 1, world);
-  for (let x = -7; x <= 7; x += 1) at(cx + x, ground + h + 1, cz, BLOCK.ridge, 1, world);
-  for (let x = -1; x <= 1; x += 1) at(cx + x, ground + h - 1, cz, BLOCK.gold, 1, world);
+  world.set(cx - 3, ground + 5, cz, idOf('gold'), 1);
+  world.set(cx + 3, ground + 5, cz, idOf('gold'), 1);
+  for (let x = -4; x <= 4; x++) world.set(cx + x, ground + 4, cz, idOf('vermillion'), 1);
+  for (let x = -4; x <= 4; x++) world.set(cx + x, ground + 6, cz, idOf('darkwood'), 1);
+  for (let x = -4; x <= 4; x++) world.set(cx + x, ground + 7, cz, idOf('ridge'), 1);
+  world.set(cx, ground + 6, cz, idOf('gold'), 1);
 }
 
 function gateHouse(world, cx, ground, cz) {
-  for (const side of [-1, 1]) {
-    for (let k = 0; k < 4; k += 1) at(cx + side * 3, ground + k, cz, BLOCK.vermillion, 1, world);
+  for (let y = 0; y < 4; y++) {
+    world.set(cx - 2, ground + y, cz, idOf('vermillion'), 1);
+    world.set(cx + 2, ground + y, cz, idOf('vermillion'), 1);
   }
-  for (let x = -4; x <= 4; x += 1) {
-    for (let z = -1; z <= 1; z += 1) at(cx + x, ground + 4, cz + z, BLOCK.roof, 1, world);
-    at(cx + x, ground + 5, cz, BLOCK.ridge, 1, world);
-  }
-  for (const sx of [-1, 1]) {
-    at(cx + sx * 4, ground + 4, cz + 1, BLOCK.ridge, 1, world);
-    at(cx + sx * 5, ground + 5, cz + 1, BLOCK.ridge, 1, world);
-  }
-  at(cx, ground + 5, cz, BLOCK.gold, 1, world);
-  // Offering shelves beside the walkway: a blossom bowl on cedar and a paper light.
-  at(cx - 2, ground + 1, cz, BLOCK.darkwood, 1, world);
-  at(cx - 2, ground + 2, cz, BLOCK.blossom, 1, world);
-  at(cx + 2, ground + 1, cz, BLOCK.darkwood, 1, world);
-  at(cx + 2, ground + 2, cz, BLOCK.shoji, 1, world);
+  for (let x = -3; x <= 3; x++) for (let z = -2; z <= 2; z++) world.set(cx + x, ground + 4, cz + z, idOf('roof'), 1);
+  for (let x = -3; x <= 3; x++) world.set(cx + x, ground + 5, cz, idOf('ridge'), 1);
+  world.set(cx, ground + 4, cz, idOf('gold'), 1);
+  world.set(cx - 4, ground + 1, cz, idOf('darkwood'), 1);
+  world.set(cx - 4, ground + 2, cz, idOf('blossom'), 1);
+  world.set(cx + 4, ground + 1, cz, idOf('shoji'), 1);
 }
 
 function fountain(world, cx, ground, cz) {
-  const r = 4;
-  for (let x = -r; x <= r; x += 1) {
-    for (let z = -r; z <= r; z += 1) {
-      const d = Math.hypot(x, z);
-      if (d > r) continue;
-      if (d > r - 1.2) {
-        at(cx + x, ground, cz + z, BLOCK.statue, 1, world);
-      } else {
-        at(cx + x, ground, cz + z, BLOCK.water, 1, world);
-      }
-    }
-  }
-  // The little blue shrine figure holding a bowl.
-  at(cx, ground + 1, cz, BLOCK.statue, 1, world);
-  at(cx, ground + 2, cz, BLOCK.statue, 1, world);
-  at(cx - 1, ground + 2, cz, BLOCK.statue, 1, world);
-  at(cx + 1, ground + 2, cz, BLOCK.statue, 1, world);
-  at(cx, ground + 3, cz, BLOCK.gold, 1, world);
-  at(cx, ground + 4, cz, BLOCK.water, 1, world);
-  at(cx - 1, ground + 3, cz, BLOCK.vermillion, 1, world);
-  at(cx + 1, ground + 3, cz, BLOCK.vermillion, 1, world);
-  // A short spout, not a glass column: two blocks of water falling into the bowl.
-  at(cx, ground + 5, cz, BLOCK.water, 1, world);
-  at(cx, ground + 6, cz, BLOCK.water, 1, world);
-}
-
-function bellTower(world, cx, ground, cz) {
-  for (const side of [-1, 1]) {
-    for (let k = 0; k < 4; k += 1) {
-      at(cx + side * 2, ground + k, cz, BLOCK.darkwood, 1, world);
-    }
-  }
-  for (let x = -3; x <= 3; x += 1) {
-    for (let z = -2; z <= 2; z += 1) at(cx + x, ground + 4, cz + z, BLOCK.roof, 1, world);
-  }
-  for (let x = -4; x <= 4; x += 1) at(cx + x, ground + 5, cz, BLOCK.ridge, 1, world);
-  at(cx, ground + 3, cz, BLOCK.gold, 1, world);
-  at(cx, ground + 2, cz, BLOCK.gold, 1, world);
-  at(cx, ground + 1, cz, BLOCK.gold, 1, world);
-}
-
-/** Sweep blossom that a nearby crown dropped through a window, so halls stay rooms. */
-function clearHallOvergrowth(world, cx, base, cz, tiers, foot) {
-  let half = foot - 1;
-  let y = base + 1;
-  for (let tier = 0; tier < tiers; tier += 1) {
-    for (let x = -half; x <= half; x += 1) {
-      for (let z = -half; z <= half; z += 1) {
-        for (let k = 1; k <= 3; k += 1) {
-          if (world.get(cx + x, y + k, cz + z) === BLOCK.sakuraleaves) {
-            world.set(cx + x, y + k, cz + z, AIR);
-          }
+  const R = 4;
+  for (let dx = -R; dx <= R; dx++) {
+    for (let dz = -R; dz <= R; dz++) {
+      if (dx * dx + dz * dz <= R * R) {
+        if (dx * dx + dz * dz >= (R - 1) * (R - 1)) {
+          world.set(cx + dx, ground, cz + dz, idOf('statue'), 1);
+        } else {
+          world.set(cx + dx, ground - 1, cz + dz, idOf('stone'), 1);
+          world.set(cx + dx, ground, cz + dz, idOf('water'), 1);
+          for (let yy = ground + 1; yy <= ground + 4; yy++) world.set(cx + dx, yy, cz + dz, AIR, 1);
         }
       }
     }
-    y += 7;
-    half = Math.max(2, half - 1);
   }
+  world.set(cx, ground + 1, cz, idOf('statue'), 1);
+  world.set(cx, ground + 2, cz, idOf('statue'), 1);
+  world.set(cx, ground + 3, cz, idOf('gold'), 1);
+  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) world.set(cx + dx, ground + 1, cz + dz, idOf('vermillion'), 1);
+  world.set(cx, ground + 4, cz, idOf('water'), 1);
+  world.set(cx, ground + 5, cz, idOf('water'), 1);
 }
 
-// ---------------------------------------------------------------- trees
+function bellTower(world, cx, ground, cz) {
+  for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    for (let y = 0; y < 4; y++) world.set(cx + dx, ground + y, cz + dz, idOf('darkwood'), 1);
+  }
+  world.set(cx, ground, cz, idOf('darkwood'), 1);
+  for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) world.set(cx + x, ground + 4, cz + z, idOf('roof'), 1);
+  for (let x = -2; x <= 2; x++) world.set(cx + x, ground + 5, cz, idOf('ridge'), 1);
+  for (let y = 1; y <= 3; y++) world.set(cx, ground + y + 2, cz, idOf('gold'), 1);
+}
 
-function blob(world, cx, cy, cz, r, seed) {
-  const flat = 0.62;
-  const reach = Math.ceil(r);
-  for (let x = -reach; x <= reach; x += 1) {
-    for (let z = -reach; z <= reach; z += 1) {
-      for (let y = -reach; y <= reach; y += 1) {
-        const d = Math.hypot(x, y / flat, z);
-        if (d > r) continue;
-        if (d > r - 0.7 && grain(cx + x, cz + z + y * 7, seed) < 0.35) continue;
-        if (!world.isAir(cx + x, cy + y, cz + z)) continue;
-        at(cx + x, cy + y, cz + z, d < r * 0.58 ? BLOCK.blossom : BLOCK.sakuraleaves, 1, world);
+function clearHallOvergrowth(world, cx, floorY, cz, half) {
+  for (let dx = -half + 1; dx <= half - 1; dx++) {
+    for (let dz = -half + 1; dz <= half - 1; dz++) {
+      for (let k = 1; k <= 6; k++) {
+        if (world.get(cx + dx, floorY + k, cz + dz) === idOf('sakuraleaves')) {
+          world.set(cx + dx, floorY + k, cz + dz, AIR, 1);
+        }
       }
     }
   }
 }
 
-function sakura(world, x, z, scale = 1) {
-  const ground = baseHeight(x, z);
-  const height = Math.round((4 + grain(x, z, 31) * 3.5) * scale);
-  for (let k = 1; k <= height; k += 1) {
-    at(x, ground + k, z, BLOCK.sakurawood, 1, world);
-  }
-  // Two elbows, so the crown is wider than the trunk.
-  const lean = grain(x, z, 41) > 0.5 ? 1 : -1;
-  at(x + lean, ground + height - 1, z, BLOCK.sakurawood, 1, world);
-  at(x + lean * 2, ground + height - 2, z, BLOCK.sakurawood, 1, world);
-  at(x, ground + height, z + 1, BLOCK.sakurawood, 1, world);
-
-  const crown = ground + height + 1;
-  const big = 2.5 + grain(x, z, 43) * 1.4;
-  blob(world, x, crown, z, big * scale, x * 13 + z);
-  blob(world, x + 2, crown + 1, z - 1, big * 0.8 * scale, x + 17);
-  blob(world, x - 2, crown, z + 2, big * 0.78 * scale, z + 29);
-  blob(world, x + lean * 2, crown - 1, z + lean, big * 0.7 * scale, x + z + 5);
-  blob(world, x, crown + 2, z + 1, big * 0.62 * scale, x + 31);
-
-  // Fallen petals on the grass and a few hanging strands.
-  for (let i = 0; i < 14; i += 1) {
-    const px = x + Math.round((grain(x + i, z, 47) - 0.5) * 9);
-    const pz = z + Math.round((grain(x, z + i, 53) - 0.5) * 9);
-    if (world.isAir(px, ground + 1, pz) && sealTop(world, px, ground, pz) === BLOCK.grass) {
-      world.set(px, ground, pz, grain(px, pz, 59) > 0.45 ? BLOCK.blossom : BLOCK.grass, 1);
+function blob(world, cx, cy, cz, rx, ry, rz) {
+  for (let x = Math.floor(cx - rx - 1); x <= Math.ceil(cx + rx + 1); x++) {
+    for (let y = Math.floor(cy - ry - 1); y <= Math.ceil(cy + ry + 1); y++) {
+      for (let z = Math.floor(cz - rz - 1); z <= Math.ceil(cz + rz + 1); z++) {
+        const dx = (x - cx) / rx;
+        const dy = (y - cy) / ry;
+        const dz = (z - cz) / rz;
+        const d = dx * dx + dy * dy + dz * dz;
+        if (d > 1) continue;
+        if (grain(x, y, z + 100) > 0.85 && d > 0.6) continue;
+        if (world.get(x, y, z) !== AIR) continue;
+        const inner = dx * dx + dy * dy + dz * dz < 0.58 * 0.58;
+        world.set(x, y, z, inner ? idOf('blossom') : idOf('sakuraleaves'), 1);
+      }
     }
   }
-  for (let i = 0; i < 5; i += 1) {
-    const px = x + Math.round((grain(x, z + i, 61) - 0.5) * 5);
-    const pz = z + Math.round((grain(x + i, z, 67) - 0.5) * 5);
-    const y = crown - 2 - Math.floor(grain(i, x + z, 71) * 3);
-    if (world.isAir(px, y, pz)) at(px, y, pz, BLOCK.sakuraleaves, 1, world);
+}
+
+function sakura(world, x, z, scale = 1, rnd) {
+  const ground = baseHeight(x, z);
+  const h = Math.round((4 + rnd.range(0, 3.5)) * scale);
+  for (let y = 0; y < h; y++) world.set(x, ground + y, z, idOf('sakurawood'), 1);
+  for (const side of [-1, 1]) {
+    const by = ground + Math.floor(h * 0.6);
+    world.set(x + side, by, z, idOf('sakurawood'), 1);
+    world.set(x + side * 2, by + 1, z, idOf('sakurawood'), 1);
+  }
+  const cy = ground + h;
+  for (let i = 0; i < 5; i++) {
+    const bx = x + Math.round(rnd.range(-1.5, 1.5) * scale);
+    const bz = z + Math.round(rnd.range(-1.5, 1.5) * scale);
+    const by = cy + Math.round(rnd.range(-1, 1) * scale);
+    blob(world, bx, by, bz, 2.2 * scale, 1.6 * scale, 2.2 * scale);
+  }
+  for (let i = 0; i < 6; i++) {
+    const px = x + Math.floor(rnd.range(-3, 4));
+    const pz = z + Math.floor(rnd.range(-3, 4));
+    const py = baseHeight(px, pz);
+    if (world.get(px, py, pz) === idOf('grass')) {
+      world.set(px, py, pz, rnd.chance(0.5) ? idOf('blossom') : idOf('grass'), 1);
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    const hx = x + Math.floor(rnd.range(-2, 3));
+    const hz = z + Math.floor(rnd.range(-2, 3));
+    const hy = ground + h - 1 - Math.floor(rnd.range(0, 3));
+    if (world.get(hx, hy, hz) === AIR) world.set(hx, hy, hz, idOf('sakuraleaves'), -1);
   }
 }
 
-function sealTop(world, x, y, z) {
-  return world.get(x, y, z);
-}
-
-function grove(world) {
+function grove(world, rnd) {
   const trees = [];
-  for (let attempt = 0; attempt < 320 && trees.length < 44; attempt += 1) {
-    const a = grain(attempt, 3, 73) * Math.PI * 2;
-    const rad = Math.sqrt(grain(attempt, 7, 79)) * 0.93;
-    const x = Math.round(Math.cos(a) * rad * RX);
-    const z = Math.round(CZ + Math.sin(a) * rad * RZ);
-    if (oval(x, z, CX, CZ, RX, RZ) > 0.9) continue;
+  let attempts = 0;
+  while (trees.length < 44 && attempts < 320) {
+    attempts++;
+    const x = Math.floor(rnd.range(-40, 41));
+    const z = Math.floor(rnd.range(-30, 28));
     if (reserved(x, z)) continue;
-    if (trees.some((t) => Math.hypot(t[0] - x, t[1] - z) < 5.6)) continue;
-    if (world.get(x, baseHeight(x, z), z) !== BLOCK.grass) continue;
-    trees.push([x, z]);
-    sakura(world, x, z, 0.9 + grain(x, z, 83) * 0.45);
+    if (baseHeight(x, z) < 20) continue;
+    const g = baseHeight(x, z);
+    if (world.get(x, g, z) !== idOf('grass')) continue;
+    if (trees.some((t) => Math.hypot(t.x - x, t.z - z) < 5.6)) continue;
+    trees.push({ x, z });
+    sakura(world, x, z, 1, rnd);
   }
-
-  // Hand-set giants framing the court and the south stair, as in the reference.
-  for (const [x, z, s] of [
-    [-11, 12, 1.35], [12, 13, 1.25], [-15, -6, 1.3], [16, -8, 1.2],
-    [4, 21, 1.15], [-9, 24, 1.1], [21, 14, 1.2], [-22, 16, 1.1],
-    [-6, -20, 1.2], [8, -22, 1.15], [30, -8, 1.0], [-32, -6, 1.0],
-  ]) {
-    if (!reserved(x, z)) sakura(world, x, z, s);
+  const giants = [[-12, -16], [12, -16], [-14, -10], [14, -10], [-16, -4], [16, -4], [-4, 14], [4, 14], [-6, 20], [6, 20], [-8, 26], [8, 26]];
+  for (const [x, z] of giants) {
+    sakura(world, x, z, 1.6, rnd);
   }
 }
-
-// ---------------------------------------------------------------- gardens
 
 function rapeseed(world) {
-  // Stepped yellow field on the west terrace: rows following the terrace, as in the photograph.
-  for (let x = -37; x <= -17; x += 1) {
-    for (let z = 3; z <= 18; z += 1) {
-      if (oval(x, z, -27, 10, 11, 9) > 1) continue;
-      const y = baseHeight(x, z);
-      if (world.get(x, y, z) === BLOCK.water) continue;
-      world.set(x, y, z, BLOCK.grass, 1);
-      clearAbove(world, x, z, y + 1, 2);
-      if ((z % 2 === 0) && (x + z) % 5 !== 0) at(x, y + 1, z, BLOCK.flowerYellow, 1, world);
+  for (let x = -33; x <= -19; x++) {
+    for (let z = 9; z <= 23; z++) {
+      const y = 27;
+      if (world.get(x, y, z) === AIR) world.set(x, y, z, idOf('grass'), 1);
+      if (((z - 9) % 2) === 0) world.set(x, y + 1, z, idOf('flowerYellow'), 1);
     }
   }
-  // A cedar rail along the terrace lip.
-  for (let z = 3; z <= 18; z += 1) {
-    at(-16, baseHeight(-16, z) + 1, z, BLOCK.darkwood, 1, world);
-  }
+  for (let x = -33; x <= -19; x++) world.set(x, 28, 23, idOf('darkwood'), 1);
 }
 
 function pond(world) {
-  const cx = -31;
-  const cz = 16;
-  for (let x = cx - 5; x <= cx + 5; x += 1) {
-    for (let z = cz - 4; z <= cz + 4; z += 1) {
-      const d = Math.hypot(x - cx, z - cz);
-      if (d > 4.6) continue;
-      if (d > 3.4) {
-        world.set(x, 26, z, BLOCK.statue, 1);
-        world.set(x, 27, z, AIR);
-      } else {
-        world.set(x, 26, z, BLOCK.water, 1);
-        world.set(x, 25, z, BLOCK.stone, 1);
+  const cx = -31, cz = 16, r = 4;
+  for (let dx = -r - 1; dx <= r + 1; dx++) {
+    for (let dz = -r - 1; dz <= r + 1; dz++) {
+      const d = dx * dx + dz * dz;
+      if (d <= r * r) {
+        const y = 26;
+        if (d >= (r - 1) * (r - 1)) {
+          world.set(cx + dx, y, cz + dz, idOf('statue'), 1);
+        } else {
+          world.set(cx + dx, y - 1, cz + dz, idOf('stone'), 1);
+          world.set(cx + dx, y, cz + dz, idOf('water'), 1);
+          for (let yy = y + 1; yy <= y + 4; yy++) world.set(cx + dx, yy, cz + dz, AIR, 1);
+        }
       }
-      clearAbove(world, x, z, 28, 3);
     }
   }
-  // Small stone lantern at the water's edge and a rock garden.
-  lantern(world, cx + 4, 26, cz + 3);
-  world.set(cx - 3, 26, cz - 3, BLOCK.moss, 1);
-  world.set(cx - 2, 26, cz - 2, BLOCK.moss, 1);
-  world.set(cx - 2, 27, cz - 2, BLOCK.stone, 1);
+  lantern(world, cx + r + 1, 26, cz);
+  world.set(cx + r - 1, 26, cz + r - 1, idOf('moss'), 1);
+  world.set(cx - r + 1, 26, cz - r + 1, idOf('stone'), 1);
 }
 
-function scatterFlowers(world) {
-  for (let i = 0; i < 900; i += 1) {
-    const x = Math.round((grain(i, 1, 89) - 0.5) * 84);
-    const z = Math.round(CZ + (grain(i, 2, 97) - 0.5) * 64);
-    if (oval(x, z, CX, CZ, RX, RZ) > 1) continue;
+function scatterFlowers(world, rnd) {
+  let placed = 0, attempts = 0;
+  while (placed < 900 && attempts < 2000) {
+    attempts++;
+    const x = Math.floor(rnd.range(-42, 43));
+    const z = Math.floor(rnd.range(-32, 30));
+    if (reserved(x, z)) continue;
     const y = baseHeight(x, z);
-    if (!world.isAir(x, y + 1, z)) continue;
-    if (world.get(x, y, z) !== BLOCK.grass) continue;
-    if (pathColumn(x, z) || reserved(x, z)) continue;
-    const pick = grain(x, z, 101);
-    at(x, y + 1, z, pick > 0.72 ? BLOCK.flowerWhite : pick > 0.6 ? BLOCK.flowerYellow : BLOCK.flowerWhite, 1, world);
+    if (world.get(x, y, z) !== idOf('grass')) continue;
+    if (world.get(x, y + 1, z) !== AIR) continue;
+    world.set(x, y + 1, z, rnd.chance(0.5) ? idOf('flowerWhite') : idOf('flowerYellow'), 1);
+    placed++;
   }
 }
 
 function pathsAndLanterns(world) {
-  // Lanterns climb the main stair in pairs.
-  for (let z = 14; z <= 30; z += 5) {
-    const y = pathHeight(z);
-    lantern(world, -4, y, z);
-    lantern(world, 4, y, z);
+  for (let z = 12; z <= 32; z += 5) {
+    for (const x of [-5, 5]) {
+      const y = pathHeight(z);
+      lantern(world, x, y, z);
+    }
   }
-  // Court lanterns and the plaza gate.
-  for (const x of [-8, 8]) lantern(world, x, PLATEAU, 11);
-  for (const x of [-7, 7]) lantern(world, x, COURT, -2);
+  for (const [x, z] of [[-9, -10], [9, -10], [0, -14], [-8, 4], [8, 4], [0, 8]]) {
+    const y = baseHeight(x, z);
+    lantern(world, x, y, z);
+  }
   gateHouse(world, 0, 25, 31);
   torii(world, 0, 33, 14);
   fountain(world, 0, PLATEAU, 6);
+  bellTower(world, 0, COURT, -12);
 }
 
-// ---------------------------------------------------------------- distant isles
+const ISLETS = [
+  { x: -90, y: 38, z: -40, rx: 17, rz: 13, depth: 9, trees: 3 },
+  { x: 80, y: 42, z: -30, rx: 12, rz: 10, depth: 7, trees: 2 },
+  { x: -70, y: 35, z: 40, rx: 14, rz: 11, depth: 8, trees: 2 },
+  { x: 75, y: 40, z: 50, rx: 13, rz: 10, depth: 8, trees: 2 },
+  { x: -50, y: 45, z: -70, rx: 11, rz: 9, depth: 6, trees: 1 },
+  { x: 50, y: 44, z: -60, rx: 12, rz: 9, depth: 7, trees: 2 },
+  { x: -30, y: 50, z: 80, rx: 10, rz: 8, depth: 6, trees: 1 },
+  { x: 40, y: 46, z: 75, rx: 11, rz: 9, depth: 7, trees: 2 },
+];
 
-function islet(world, cx, cy, cz, rx, rz, depth, trees) {
-  for (let x = -rx; x <= rx; x += 1) {
-    for (let z = -rz; z <= rz; z += 1) {
-      const q = oval(x, z, 0, 0, rx, rz);
-      if (q > 1) continue;
-      const deep = depth + Math.round((1 - q) * 3);
-      for (let y = 0; y >= -deep; y -= 1) {
-        let id = BLOCK.cliff;
-        if (y === 0) id = q > 0.9 && grain(cx + x, cz + z, 103) > 0.5 ? BLOCK.cliff : BLOCK.grass;
-        else if (y > -3) id = BLOCK.dirt;
-        else if (y < -deep + 2) id = BLOCK.cliff;
-        else id = grain(cx + x + y, cz + z, 107) > 0.5 ? BLOCK.stone : BLOCK.cliff;
-        world.set(cx + x, cy + y, cz + z, id, 1);
+function islet(world, rnd, isle, meta) {
+  const { x: cx, y: cy, z: cz, rx, rz, depth, trees } = isle;
+  for (let dx = -rx; dx <= rx; dx++) {
+    for (let dz = -rz; dz <= rz; dz++) {
+      const r = Math.pow(dx / rx, 2) + Math.pow(dz / rz, 2);
+      if (r > 1) continue;
+      const h = Math.round(cy - r * 2);
+      world.set(cx + dx, h, cz + dz, idOf('grass'), 1);
+      world.set(cx + dx, h - 1, cz + dz, idOf('dirt'), 1);
+      for (let y = h - depth; y <= h - 2; y++) {
+        world.set(cx + dx, y, cz + dz, grain(dx, y, dz) > 0.5 ? idOf('stone') : idOf('cliff'), 1);
       }
     }
   }
-  for (let t = 0; t < trees; t += 1) {
-    const a = grain(cx + t, cz, 109) * Math.PI * 2;
-    const rad = 0.15 + grain(t, cx + cz, 113) * 0.6;
-    const tx = Math.round(cx + Math.cos(a) * rx * rad);
-    const tz = Math.round(cz + Math.sin(a) * rz * rad);
-    // A miniature version of the island tree: short trunk, pink crown.
-    const height = 3 + Math.round(grain(tx, tz, 127) * 2);
-    for (let k = 1; k <= height; k += 1) world.set(tx, cy + k, tz, BLOCK.sakurawood, 1);
-    blob(world, tx, cy + height + 1, tz, 2.4, tx + tz + 7);
+  for (let i = 0; i < trees; i++) {
+    const tx = cx + Math.floor(rnd.range(-rx + 2, rx - 1));
+    const tz = cz + Math.floor(rnd.range(-rz + 2, rz - 1));
+    sakura(world, tx, tz, 0.7, rnd);
   }
-  world.set(cx, cy + 1, cz, BLOCK.lantern, 1);
+  lantern(world, cx, cy + 1, cz);
+  meta.islands.push({ x: cx, y: cy, z: cz, r: Math.max(rx, rz) });
 }
 
-function skyIsles(world, meta) {
-  const specs = [
-    [-90, 38, -40, 17, 13, 9, 3],
-    [86, 44, -46, 14, 11, 8, 2],
-    [-102, 24, 26, 12, 9, 7, 2],
-    [98, 30, 34, 12, 9, 7, 2],
-    [-56, 60, -92, 10, 8, 6, 1],
-    [62, 64, -104, 9, 7, 6, 1],
-    [-124, 32, 2, 8, 6, 5, 1],
-    [126, 36, -8, 8, 6, 5, 1],
-  ];
-  for (const [x, y, z, rx, rz, depth, trees] of specs) {
-    islet(world, x, y, z, rx, rz, depth, trees);
-    meta.islands.push({ x, y, z, r: Math.max(rx, rz) });
-  }
+function skyIsles(world, rnd, meta) {
+  for (const isle of ISLETS) islet(world, rnd, isle, meta);
 }
 
-// ---------------------------------------------------------------- petals
-
-function groundTop(world, x, z, from = 70) {
-  for (let y = from; y >= CLOUD_SEA_Y; y -= 1) {
-    if (world.isSolid(x, y, z)) return y;
+function groundTop(world, x, z) {
+  for (let y = 70; y >= -50; y--) {
+    if (world.get(x, y, z) !== AIR) return y;
   }
   return null;
 }
 
-function petalPlinth(world, meta, x, z) {
-  const ground = groundTop(world, x, z);
-  if (ground === null) return;
-  at(x, ground, z, BLOCK.petalbase, 1, world);
-  at(x, ground + 1, z, BLOCK.lantern, 1, world);
-  meta.petals.push({ x: x + 0.5, y: ground + 2.4, z: z + 0.5 });
+function petalPlinth(world, x, z, meta) {
+  const g = groundTop(world, x, z);
+  if (g === null) return;
+  world.set(x, g, z, idOf('petalbase'), 1);
+  world.set(x, g + 1, z, idOf('lantern'), 1);
+  meta.petals.push({ x: x + 0.5, y: g + 2.4, z: z + 0.5 });
 }
 
-function hangingPetal(world, meta, x, z) {
-  world.set(x, 18, z, BLOCK.petalbase, -1);
-  world.set(x, 17, z, BLOCK.lantern, -1);
-  for (let y = 16; y >= 15; y -= 1) world.set(x, y, z, AIR);
+function hangingPetal(world, x, z, meta) {
+  world.set(x, 18, z, idOf('petalbase'), -1);
+  world.set(x, 17, z, idOf('lantern'), -1);
   meta.petals.push({ x: x + 0.5, y: 16.1, z: z + 0.5 });
 }
 
-/** A petal hanging over the scroll alcove of a hall, so the hunt leads indoors. */
-function hallPetal(meta, x, floorY, z) {
-  meta.petals.push({ x: x + 0.5, y: floorY + 3.6, z: z + 0.5 });
+function hallPetal(world, cx, floorY, cz, half, meta) {
+  meta.petals.push({ x: cx + 0.5, y: floorY + 3.6, z: cz - half + 1.5 });
 }
 
 function petals(world, meta) {
-  // Four petals wait inside the halls, above the scroll alcoves.
-  hallPetal(meta, 0, COURT, -13); // central pagoda
-  hallPetal(meta, -26, 30, -4); // west shrine
-  hallPetal(meta, 24, 30, -4); // east shrine
-  hallPetal(meta, 15, 31, 19); // rim pagoda
-  hallPetal(meta, 0, 25, 31); // gate box
-
-  petalPlinth(world, meta, -1, 22);
-  petalPlinth(world, meta, -27, 13);
-  hangingPetal(world, meta, -6, 21);
-  hangingPetal(world, meta, 6, 26);
+  const halls = [
+    { cx: 0, floorY: COURT, cz: -8, half: 7 },
+    { cx: -26, floorY: 30, cz: -2, half: 4 },
+    { cx: 24, floorY: 30, cz: -2, half: 4 },
+    { cx: 15, floorY: 31, cz: 22, half: 5 },
+    { cx: 0, floorY: 25, cz: 31, half: 2 },
+  ];
+  for (const h of halls) hallPetal(world, h.cx, h.floorY, h.cz, h.half, meta);
+  petalPlinth(world, -1, 22, meta);
+  petalPlinth(world, -27, 13, meta);
+  hangingPetal(world, -6, 21, meta);
+  hangingPetal(world, 6, 26, meta);
 }
 
-// ---------------------------------------------------------------- build
+function undersidePass(world, rnd) {
+  let placed = 0, attempts = 0;
+  while (placed < 220 && attempts < 4000) {
+    attempts++;
+    const x = Math.floor(rnd.range(-40, 41));
+    const z = Math.floor(rnd.range(-32, 30));
+    const y = Math.floor(rnd.range(4, 18));
+    if (world.get(x, y, z) !== AIR) continue;
+    if (world.get(x, y + 1, z) === AIR) continue;
+    const roll = rnd();
+    if (roll < 0.14) world.set(x, y, z, idOf('lantern'), -1);
+    else if (roll < 0.48) world.set(x, y, z, idOf('blossom'), -1);
+    else if (roll < 0.60) {
+      world.set(x, y, z, idOf('sakuraleaves'), -1);
+      if (world.get(x, y - 1, z) === AIR) world.set(x, y - 1, z, idOf('sakuraleaves'), -1);
+    } else continue;
+    placed++;
+  }
+}
 
 export function generateWorld(seed) {
-  const rnd = createRandom(seed);
   const world = new World();
-
+  const rnd = createRandom(seed);
   const meta = {
     seed,
     petals: [],
@@ -766,44 +674,28 @@ export function generateWorld(seed) {
     ponds: [{ x: -31, y: 26, z: 16, r: 4 }],
     shrine: { x: 0.5, y: COURT + 2.6, z: -7.5 },
     hall: { x: 0.5, y: COURT + 2.4, z: -8.5 },
-    spawn: { x: 0.5, y: pathHeight(SPAWN_Z) + 1, z: SPAWN_Z + 0.5, capDir: 1 },
+    spawn: { x: 0.5, y: pathHeight(31) + 1, z: 31.5, capDir: 1 },
     bounds: { cx: CX, cz: CZ, rx: RX, rz: RZ },
   };
-
-  fillIsland(world);
+  fillIsland(world, rnd);
   carveUnderShelf(world);
   pave(world);
-  trails(world);
+  trails(world, rnd);
   pathsAndLanterns(world);
-  for (const [cx, base, cz, tiers, foot] of BUILDINGS) {
-    if (tiers === 2) shrine(world, cx, base, cz);
-    else pagoda(world, cx, base, cz, tiers, foot);
-  }
+  pagoda(world, 0, COURT, -8, 5, 7);
+  shrine(world, -26, 30, -2, 2, 4);
+  shrine(world, 24, 30, -2, 2, 4);
+  pagoda(world, 15, 31, 22, 3, 5);
   rapeseed(world);
   pond(world);
-  grove(world);
-  for (const [cx, base, cz, tiers, foot] of BUILDINGS) clearHallOvergrowth(world, cx, base, cz, tiers, foot);
-  scatterFlowers(world);
-  skyIsles(world, meta);
+  grove(world, rnd);
+  clearHallOvergrowth(world, 0, COURT, -8, 7);
+  clearHallOvergrowth(world, -26, 30, -2, 4);
+  clearHallOvergrowth(world, 24, 30, -2, 4);
+  clearHallOvergrowth(world, 15, 31, 22, 5);
+  scatterFlowers(world, rnd);
+  skyIsles(world, rnd, meta);
   petals(world, meta);
-
-  // Underside seams: glow and pink drapery beneath the rim so the flip reads.
-  for (let i = 0; i < 220; i += 1) {
-    const a = rnd.range(0, Math.PI * 2);
-    const rad = Math.sqrt(rnd.range(0.1, 0.95));
-    const x = Math.round(Math.cos(a) * rad * RX);
-    const z = Math.round(CZ + Math.sin(a) * rad * RZ);
-    let y = null;
-    for (let probe = 30; probe >= CLOUD_SEA_Y + 6; probe -= 1) {
-      if (world.isSolid(x, probe, z)) { y = probe; break; }
-    }
-    if (y === null || world.isSolid(x, y + 1, z)) continue;
-    if (rnd.chance(0.14)) world.set(x, y, z, BLOCK.lantern, -1);
-    else if (rnd.chance(0.34)) world.set(x, y, z, BLOCK.blossom, -1);
-    if (rnd.chance(0.12)) {
-      for (let k = 1; k <= rnd.int(1, 4); k += 1) world.set(x, y - k, z, BLOCK.sakuraleaves, -1);
-    }
-  }
-
+  undersidePass(world, rnd);
   return { world, meta };
 }

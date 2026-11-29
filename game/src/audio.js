@@ -1,113 +1,179 @@
-// All sound is synthesised: no files, no fetches. Short noise bursts for stone and ash, low
-// triangle drones for the gate and the flip, and a small bell figure when a crystal is taken.
+// audio.js — procedural WebAudio sound effects for Sakura Hollow.
+// No audio files are shipped: every sound is synthesised from oscillators
+// and filtered noise, so the game stays a handful of kilobytes. All methods
+// are safe to call before the audio context exists (headless / muted runs
+// simply do nothing), and the first user gesture unlocks the context.
 
 export function createAudio() {
-  let context = null;
+  let ctx = null;
   let master = null;
-  let noiseBuffer = null;
-  let silent = false;
+  let muted = false;
+  let windNodes = null;
 
-  function wake() {
-    if (context === null) {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return null;
-      context = new Ctx();
-      master = context.createGain();
-      master.gain.value = 0.46;
-      master.connect(context.destination);
-
-      const frames = Math.floor(context.sampleRate * 0.6);
-      noiseBuffer = context.createBuffer(1, frames, context.sampleRate);
-      const channel = noiseBuffer.getChannelData(0);
-      for (let i = 0; i < frames; i += 1) channel[i] = Math.random() * 2 - 1;
+  function ensure() {
+    if (ctx) return ctx;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = 0.55;
+      master.connect(ctx.destination);
+    } catch (e) {
+      ctx = null;
     }
-    if (context.state === 'suspended') context.resume();
-    return context;
+    return ctx;
   }
 
-  function beep({ hz = 440, length = 0.2, wave = 'sine', loud = 0.2, glide = 0, after = 0 }) {
-    if (!wake() || silent) return;
-    const t0 = context.currentTime + after;
-    const osc = context.createOscillator();
-    const amp = context.createGain();
-    osc.type = wave;
-    osc.frequency.setValueAtTime(hz, t0);
-    if (glide !== 0) osc.frequency.exponentialRampToValueAtTime(Math.max(28, hz + glide), t0 + length);
-    amp.gain.setValueAtTime(0.0001, t0);
-    amp.gain.linearRampToValueAtTime(loud, t0 + 0.014);
-    amp.gain.exponentialRampToValueAtTime(0.0001, t0 + length);
-    osc.connect(amp).connect(master);
+  function resume() {
+    const c = ensure();
+    if (c && c.state === 'suspended') c.resume().catch(() => {});
+    startWind();
+    return c;
+  }
+
+  function tone(freq, dur, type = 'sine', vol = 0.2, slideTo = null, delay = 0) {
+    const c = ensure();
+    if (!c || muted) return;
+    const t0 = c.currentTime + delay;
+    const osc = c.createOscillator();
+    const g = c.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t0);
+    if (slideTo !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
+    g.gain.setValueAtTime(0, t0);
+    g.gain.linearRampToValueAtTime(vol, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g);
+    g.connect(master);
     osc.start(t0);
-    osc.stop(t0 + length + 0.06);
+    osc.stop(t0 + dur + 0.05);
   }
 
-  function grit({ length = 0.16, loud = 0.22, hz = 900, q = 1.0, band = 'bandpass', drift = 0, after = 0 }) {
-    if (!wake() || silent) return;
-    const t0 = context.currentTime + after;
-    const source = context.createBufferSource();
-    source.buffer = noiseBuffer;
-    const filter = context.createBiquadFilter();
-    filter.type = band;
-    filter.frequency.setValueAtTime(hz, t0);
-    if (drift !== 0) filter.frequency.exponentialRampToValueAtTime(Math.max(60, hz + drift), t0 + length);
-    filter.Q.value = q;
-    const amp = context.createGain();
-    amp.gain.setValueAtTime(0.0001, t0);
-    amp.gain.linearRampToValueAtTime(loud, t0 + 0.007);
-    amp.gain.exponentialRampToValueAtTime(0.0001, t0 + length);
-    source.connect(filter).connect(amp).connect(master);
-    source.start(t0);
-    source.stop(t0 + length + 0.2);
+  function noise(dur, vol = 0.2, filterFreq = 1200, type = 'lowpass', delay = 0) {
+    const c = ensure();
+    if (!c || muted) return;
+    const t0 = c.currentTime + delay;
+    const len = Math.max(1, Math.floor(c.sampleRate * dur));
+    const buf = c.createBuffer(1, len, c.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const filt = c.createBiquadFilter();
+    filt.type = type;
+    filt.frequency.value = filterFreq;
+    const g = c.createGain();
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(filt);
+    filt.connect(g);
+    g.connect(master);
+    src.start(t0);
+    src.stop(t0 + dur + 0.02);
+  }
+
+  // Soft grass footstep: a short low thump, alternating pitch so steps
+  // never sound identical.
+  let stepAlt = false;
+  function footstep() {
+    stepAlt = !stepAlt;
+    noise(0.07, 0.10, stepAlt ? 420 : 340, 'lowpass');
+    tone(stepAlt ? 95 : 82, 0.06, 'sine', 0.05, 55);
+  }
+
+  function breakBlock() {
+    noise(0.16, 0.28, 900, 'bandpass');
+    noise(0.1, 0.16, 300, 'lowpass', 0.02);
+    tone(180, 0.09, 'triangle', 0.08, 70);
+  }
+
+  function placeBlock() {
+    tone(220, 0.07, 'triangle', 0.16, 170);
+    noise(0.05, 0.1, 1400, 'highpass');
+    tone(330, 0.06, 'sine', 0.07, 260, 0.03);
+  }
+
+  // Crystal pickup: a bright rising arpeggio, the game's happiest sound.
+  function pickup() {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, i) => tone(f, 0.34, 'sine', 0.16, null, i * 0.055));
+    tone(2093, 0.4, 'sine', 0.05, null, 0.22);
+    noise(0.25, 0.05, 6000, 'highpass', 0.05);
+  }
+
+  // Gravity flip: a rising whoosh that sweeps up, then a soft landing chime.
+  function flip() {
+    noise(0.5, 0.22, 2400, 'bandpass');
+    tone(160, 0.5, 'sine', 0.16, 720);
+    tone(880, 0.35, 'sine', 0.08, 1320, 0.42);
+  }
+
+  // Distant wind chime, used when a crystal is near or a flip completes.
+  function chime() {
+    tone(1567.98, 0.9, 'sine', 0.07);
+    tone(2093, 0.8, 'sine', 0.05, null, 0.08);
+    tone(2637, 0.7, 'sine', 0.04, null, 0.16);
+  }
+
+  function denied() {
+    tone(140, 0.12, 'square', 0.07, 110);
+  }
+
+  function win() {
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
+    notes.forEach((f, i) => tone(f, 0.5, 'sine', 0.14, null, i * 0.09));
+  }
+
+  // A very quiet looping wind bed: filtered noise that breathes slowly.
+  function startWind() {
+    const c = ensure();
+    if (!c || muted || windNodes) return;
+    try {
+      const len = c.sampleRate * 2;
+      const buf = c.createBuffer(1, len, c.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const filt = c.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.value = 320;
+      const g = c.createGain();
+      g.gain.value = 0.035;
+      const lfo = c.createOscillator();
+      lfo.frequency.value = 0.09;
+      const lfoGain = c.createGain();
+      lfoGain.gain.value = 0.02;
+      lfo.connect(lfoGain);
+      lfoGain.connect(g.gain);
+      src.connect(filt);
+      filt.connect(g);
+      g.connect(master);
+      src.start();
+      lfo.start();
+      windNodes = { src, lfo };
+    } catch (e) {
+      windNodes = null;
+    }
+  }
+
+  function setMuted(m) {
+    muted = !!m;
+    if (master) master.gain.value = muted ? 0 : 0.55;
+  }
+
+  function setVolume(v) {
+    if (master) master.gain.value = muted ? 0 : Math.max(0, Math.min(1, v));
+  }
+
+  function isMuted() {
+    return muted;
   }
 
   return {
-    ensure: wake,
-    get muted() {
-      return silent;
-    },
-    toggleMute() {
-      silent = !silent;
-      return silent;
-    },
-    breakBlock() {
-      grit({ length: 0.18, loud: 0.28, hz: 740, q: 0.8, drift: -380 });
-      beep({ hz: 132, length: 0.11, wave: 'triangle', loud: 0.12, glide: -46 });
-    },
-    placeBlock() {
-      grit({ length: 0.08, loud: 0.15, hz: 1350, q: 1.3, drift: -620 });
-      beep({ hz: 196, length: 0.1, wave: 'sine', loud: 0.14, glide: 46 });
-    },
-    jump() {
-      beep({ hz: 246, length: 0.14, wave: 'triangle', loud: 0.09, glide: 168 });
-    },
-    flip() {
-      grit({ length: 0.6, loud: 0.2, hz: 200, q: 0.6, band: 'lowpass', drift: 880 });
-      beep({ hz: 392, length: 0.55, wave: 'sine', loud: 0.15, glide: -300 });
-      beep({ hz: 98, length: 0.7, wave: 'triangle', loud: 0.1, glide: 220, after: 0.05 });
-    },
-    collect() {
-      for (const [i, hz] of [784, 1046, 1396].entries()) {
-        beep({ hz, length: 0.26, wave: 'sine', loud: 0.12, after: i * 0.08 });
-      }
-      grit({ length: 0.4, loud: 0.07, hz: 3000, q: 1.8, after: 0.02 });
-    },
-    hurt() {
-      beep({ hz: 116, length: 0.3, wave: 'sawtooth', loud: 0.14, glide: -52 });
-      grit({ length: 0.22, loud: 0.13, hz: 400, q: 0.6 });
-    },
-    win() {
-      for (const [i, hz] of [523, 698, 880, 1046, 1396].entries()) {
-        beep({ hz, length: 0.55, wave: 'triangle', loud: 0.12, after: i * 0.13 });
-      }
-      grit({ length: 1.2, loud: 0.05, hz: 2200, q: 1.2, after: 0.3 });
-    },
-    lose() {
-      for (const [i, hz] of [330, 262, 208, 156].entries()) {
-        beep({ hz, length: 0.5, wave: 'sine', loud: 0.12, after: i * 0.16 });
-      }
-    },
-    deny() {
-      beep({ hz: 119, length: 0.09, wave: 'square', loud: 0.06 });
-    },
+    resume, footstep, breakBlock, placeBlock, pickup, flip, chime,
+    denied, win, setMuted, setVolume, isMuted,
   };
 }

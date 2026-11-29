@@ -1,586 +1,487 @@
-// The run: mode, block edits, the gravity flip, the petal hunt and the two ways it ends. Drawing
-// belongs to worldView, the small life of the isle to creatures, the flat layer to hud.
+// game.js — the main game: state machine, input, block break/place,
+// crystal collection, score, restart, and the little voxel villager you play.
+// Modes: title (orbiting camera, click to play) → play → flip (gravity
+// upside-down) → hunt (a sky-crystal is within reach). Flip and hunt are
+// overlays on play: the world keeps simulating under all of them.
 
 import * as THREE from '../vendor/three.module.min.js';
 import {
-  HOTBAR, START_STOCK, GOAL_PETALS, CLOUD_SEA_Y, VOID_Y, REACH, VIEW,
+  STEP, DEFAULT_SEED, REACH, GOAL_PETALS, CLOUD_SEA_Y, VOID_Y,
+  PLAYER, START_STOCK, HOTBAR, VIEW,
 } from './config.js';
-import { AIR, defOf, idOf, labelOf } from './blocks.js';
+import { AIR, BLOCK, defOf, idOf, nameOf } from './blocks.js';
 import { generateWorld } from './worldgen.js';
 import { WorldView } from './worldView.js';
+import { createSky } from './sky.js';
 import { createPetals, createButterflies, createPollen, createBursts } from './creatures.js';
-import { petalGeometry, spireGeometry } from './geometry.js';
 import { Player } from './player.js';
-import { createRandom } from './random.js';
+import { createAudio } from './audio.js';
 
-const UP = new THREE.Vector3(0, 1, 0);
+const CRYSTAL_COLOR = 0xff9ec7;
 
-/** March a ray through the grid and return the first cell it enters that is not air. */
-function castRay(world, origin, direction, limit) {
-  let x = Math.floor(origin.x);
-  let y = Math.floor(origin.y);
-  let z = Math.floor(origin.z);
-
-  const sx = direction.x < 0 ? -1 : 1;
-  const sy = direction.y < 0 ? -1 : 1;
-  const sz = direction.z < 0 ? -1 : 1;
-
-  const dx = direction.x === 0 ? Infinity : Math.abs(1 / direction.x);
-  const dy = direction.y === 0 ? Infinity : Math.abs(1 / direction.y);
-  const dz = direction.z === 0 ? Infinity : Math.abs(1 / direction.z);
-
-  let tx = direction.x === 0 ? Infinity : (sx > 0 ? x + 1 - origin.x : origin.x - x) * dx;
-  let ty = direction.y === 0 ? Infinity : (sy > 0 ? y + 1 - origin.y : origin.y - y) * dy;
-  let tz = direction.z === 0 ? Infinity : (sz > 0 ? z + 1 - origin.z : origin.z - z) * dz;
-
-  let face = { nx: 0, ny: 0, nz: 0 };
-  let gone = 0;
-
-  for (let step = 0; step < 220; step += 1) {
-    if (world.get(x, y, z) !== AIR) return { x, y, z, id: world.get(x, y, z), ...face };
-
-    if (tx < ty && tx < tz) {
-      x += sx;
-      gone = tx;
-      tx += dx;
-      face = { nx: -sx, ny: 0, nz: 0 };
-    } else if (ty < tz) {
-      y += sy;
-      gone = ty;
-      ty += dy;
-      face = { nx: 0, ny: -sy, nz: 0 };
-    } else {
-      z += sz;
-      gone = tz;
-      tz += dz;
-      face = { nx: 0, ny: 0, nz: -sz };
-    }
-    if (gone > limit) return null;
-  }
-  return null;
-}
-
-/** The walker: indigo travelling coat, cream obi, straw hat and a paper lantern at the belt. */
-function makeWanderer() {
+function makeAvatar() {
   const group = new THREE.Group();
-  group.name = 'wanderer';
-
-  const indigo = new THREE.MeshStandardMaterial({ color: 0x35456b, roughness: 0.88, flatShading: true });
-  const cream = new THREE.MeshStandardMaterial({ color: 0xf0e3c9, roughness: 0.9, flatShading: true });
-  const skin = new THREE.MeshStandardMaterial({ color: 0xd7a07a, roughness: 0.9, flatShading: true });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x2a2230, roughness: 0.9, flatShading: true });
-  const straw = new THREE.MeshStandardMaterial({ color: 0xd8b878, roughness: 0.95, flatShading: true });
-  const eye = new THREE.MeshBasicMaterial({ color: 0x2a2230 });
-  const warm = new THREE.MeshBasicMaterial({ color: 0xffd08a });
-
-  const unit = new THREE.BoxGeometry(1, 1, 1);
-
-  const piece = (material, sx, sy, sz, px, py, pz, parent = group) => {
-    const mesh = new THREE.Mesh(unit, material);
-    mesh.scale.set(sx, sy, sz);
-    mesh.position.set(px, py, pz);
-    mesh.castShadow = true;
-    parent.add(mesh);
-    return mesh;
+  group.name = 'playerAvatar';
+  const mats = {
+    skin: new THREE.MeshStandardMaterial({ color: 0xf2c9a0, roughness: 0.8 }),
+    hair: new THREE.MeshStandardMaterial({ color: 0x2a1e18, roughness: 0.9 }),
+    kimono: new THREE.MeshStandardMaterial({ color: 0xf7f3ea, roughness: 0.85 }),
+    sash: new THREE.MeshStandardMaterial({ color: 0xc0392b, roughness: 0.8 }),
+    pants: new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.9 }),
+    pin: new THREE.MeshStandardMaterial({ color: 0xff9ec7, emissive: 0xff9ec7, emissiveIntensity: 0.4 }),
   };
-
-  const legs = [];
-  for (const side of [-1, 1]) {
-    const hip = new THREE.Group();
-    hip.position.set(side * 0.15, 0.6, 0);
-    piece(cream, 0.24, 0.58, 0.26, 0, -0.29, 0, hip);
-    piece(dark, 0.26, 0.09, 0.32, 0, -0.56, 0.03, hip);
-    group.add(hip);
-    legs.push(hip);
-  }
-
-  // Coat, obi and the coat's split skirt.
-  piece(indigo, 0.64, 0.66, 0.44, 0, 0.98, 0);
-  piece(indigo, 0.7, 0.24, 0.48, 0, 0.68, 0);
-  piece(cream, 0.66, 0.12, 0.45, 0, 0.93, 0);
-  piece(cream, 0.14, 0.3, 0.06, 0, 0.84, 0.24);
-  piece(skin, 0.45, 0.42, 0.43, 0, 1.56, 0);
-  piece(dark, 0.47, 0.2, 0.45, 0, 1.8, 0);
-  piece(eye, 0.09, 0.07, 0.05, 0.1, 1.58, 0.23);
-  piece(eye, 0.09, 0.07, 0.05, -0.1, 1.58, 0.23);
-
-  // The straw hat: a wide brim with a low crown, as the travellers on the isle wear.
-  const brim = new THREE.Mesh(new THREE.ConeGeometry(0.52, 0.2, 8), straw);
-  brim.position.set(0, 1.94, 0);
-  brim.castShadow = true;
-  group.add(brim);
-  const crown = new THREE.Mesh(spireGeometry(0.26, 0.2), straw);
-  crown.position.set(0, 1.96, 0);
-  group.add(crown);
-
-  // The belt lantern: the walker carries his own pool of warm light, which matters most on the
-  // unlit underside of the isle.
-  piece(warm, 0.16, 0.18, 0.12, -0.32, 0.82, 0.2);
-  const lantern = new THREE.PointLight(0xffb877, 2.0, 9, 2);
-  lantern.position.set(-0.32, 0.86, 0.28);
-  group.add(lantern);
-
-  const arms = [];
-  for (const side of [-1, 1]) {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.4, 1.28, 0);
-    piece(indigo, 0.17, 0.58, 0.19, 0, -0.25, 0, shoulder);
-    piece(skin, 0.15, 0.14, 0.16, 0, -0.57, 0, shoulder);
-    group.add(shoulder);
-    arms.push(shoulder);
-  }
-
-  group.userData.legs = legs;
-  group.userData.arms = arms;
+  const box = (w, h, d, mat, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.castShadow = true;
+    group.add(m);
+    return m;
+  };
+  const legL = box(0.2, 0.72, 0.24, mats.pants, -0.14, 0.36, 0);
+  const legR = box(0.2, 0.72, 0.24, mats.pants, 0.14, 0.36, 0);
+  const torso = box(0.56, 0.62, 0.32, mats.kimono, 0, 1.03, 0);
+  box(0.58, 0.12, 0.34, mats.sash, 0, 0.86, 0);
+  const armL = box(0.16, 0.56, 0.2, mats.kimono, -0.37, 1.05, 0);
+  const armR = box(0.16, 0.56, 0.2, mats.kimono, 0.37, 1.05, 0);
+  const head = box(0.42, 0.4, 0.4, mats.skin, 0, 1.56, 0);
+  box(0.46, 0.14, 0.44, mats.hair, 0, 1.79, 0);
+  box(0.46, 0.3, 0.1, mats.hair, 0, 1.62, -0.18);
+  box(0.1, 0.1, 0.1, mats.pin, 0.24, 1.82, 0.1);
+  group.rotation.order = 'YXZ';
+  group.userData = { legL, legR, armL, armR, torso, head };
   return group;
 }
 
-export class Game {
-  constructor({ scene, camera, hud, audio, seed }) {
-    this.scene = scene;
-    this.camera = camera;
-    this.hud = hud;
-    this.audio = audio;
-    this.seed = seed;
+export function createGame({ scene, camera, canvas, hud, seed = DEFAULT_SEED }) {
+  const audio = createAudio();
+  const state = {
+    seed,
+    mode: 'title',
+    score: 0,
+    crystals: 0,
+    blocksPlaced: 0,
+    hotbarIndex: 0,
+    thirdPerson: false,
+    stock: {},
+    won: false,
+    titleTime: 0,
+    stepTimer: 0,
+    keys: {},
+    pointerLocked: false,
+    started: false,
+  };
+  HOTBAR.forEach((name) => { state.stock[name] = START_STOCK; });
 
-    this.mode = 'title';
-    this.viewMode = 'third';
-    this.cameraOverride = null;
-    this.onEnd = null;
+  let world, meta, view, sky, petals, butterflies, pollen, bursts;
+  let crystalGroup, crystalList;
+  const player = new Player();
+  const avatar = makeAvatar();
+  scene.add(avatar);
 
-    this.player = new Player();
-    this.inventory = new Map();
-    this.slot = 0;
-    this.petalSpots = [];
-    this.petalsFound = 0;
-    this.score = 0;
-    this.placed = 0;
-    this.broken = 0;
-    this.health = 100;
-    this.time = 0;
-    this.flipCooldown = 0;
-    this.fallSpeed = 0;
-    this.hurtCooldown = 0;
-
-    this.view = null;
-    this.world = null;
-    this.meta = null;
-    this.effects = null;
-
-    this.avatar = makeWanderer();
-    this.avatar.visible = false;
-    this.scene.add(this.avatar);
-
-    this.aim = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.006, 1.006, 1.006)),
-      new THREE.LineBasicMaterial({ color: 0xfff0c4, transparent: true, opacity: 0.9 }),
-    );
-    this.aim.visible = false;
-    this.scene.add(this.aim);
-
-    this.reset(seed);
-  }
-
-  reset(seed = this.seed) {
-    this.seed = seed;
-
-    if (this.view) this.view.dispose();
-    if (this.effects) this.effects.removeFromParent();
-
-    this.effects = new THREE.Group();
-    this.effects.name = 'life';
-    this.scene.add(this.effects);
-
-    const { world, meta } = generateWorld(seed);
-    this.world = world;
-    this.meta = meta;
-    this.view = new WorldView(this.scene, world);
-
-    this.spawnPetals();
-
-    const rnd = createRandom(seed + 71);
-    this.petalFall = createPetals(this.effects, seed + 3);
-    this.butterflies = createButterflies(this.effects, seed + 9);
-    this.pollen = createPollen(this.effects, seed + 21);
-    this.bursts = createBursts(this.effects);
-
-    // A warm lamp inside the central hall, so the room reads from the doorway and from outside.
-    this.hallLight = new THREE.PointLight(0xffc27a, 4.2, 28, 1.4);
-    this.hallLight.position.set(meta.hall.x, meta.hall.y, meta.hall.z);
-    this.effects.add(this.hallLight);
-
-    this.inventory = new Map();
-    for (const name of HOTBAR) this.inventory.set(idOf(name), START_STOCK);
-
-    this.slot = 0;
-    this.petalsFound = 0;
-    this.score = 0;
-    this.placed = 0;
-    this.broken = 0;
-    this.health = 100;
-    this.time = 0;
-    this.flipCooldown = 0;
-    this.fallSpeed = 0;
-    this.hurtCooldown = 0;
-    this.mode = 'title';
-    this.viewMode = 'third';
-    this.cameraOverride = null;
-
-    this.player.gravityDir = 1;
-    this.player.placeAt(meta.spawn.x, meta.spawn.y, meta.spawn.z);
-    this.player.yaw = Math.PI;
-    this.player.pitch = -0.03;
-    this.aim.visible = false;
-
-    this.hud.setMode('title');
-    this.hud.setSelected(this.slot);
-    this.hud.showOverlay('title');
-    this.syncHud();
-    this.updateCamera(0);
-  }
-
-  /** Nine blossoms of light: four in the halls, one under the gate, two on terraces, two below. */
-  spawnPetals() {
-    const body = new THREE.MeshStandardMaterial({
-      color: 0xffd6e3,
-      emissive: 0xf07ba0,
-      emissiveIntensity: 1.9,
-      metalness: 0.12,
-      roughness: 0.25,
-      flatShading: true,
-    });
-    const aura = new THREE.MeshBasicMaterial({
-      color: 0xffb3ca,
-      transparent: true,
-      opacity: 0.12,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const heart = new THREE.MeshBasicMaterial({ color: 0xffd9e4 });
-    const shard = petalGeometry(0.46);
-    const shell = petalGeometry(0.78);
-
-    this.petalSpots = [];
-    for (const spot of this.meta.petals) {
-      const mesh = new THREE.Mesh(shard, body);
-      mesh.position.set(spot.x, spot.y, spot.z);
-      mesh.castShadow = true;
-      mesh.add(new THREE.Mesh(shell, aura));
-      const core = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 5), heart);
-      core.position.y = 0.05;
-      mesh.add(core);
-      this.effects.add(mesh);
-      this.petalSpots.push({
-        x: spot.x,
-        y: spot.y,
-        z: spot.z,
-        mesh,
-        taken: false,
-        phase: this.petalSpots.length * 1.9,
+  function buildCrystals() {
+    if (crystalGroup) {
+      scene.remove(crystalGroup);
+      crystalGroup.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
       });
     }
+    crystalGroup = new THREE.Group();
+    crystalGroup.name = 'skyCrystals';
+    scene.add(crystalGroup);
+    const geo = new THREE.OctahedronGeometry(0.55);
+    const mat = new THREE.MeshStandardMaterial({
+      color: CRYSTAL_COLOR, emissive: CRYSTAL_COLOR, emissiveIntensity: 0.85,
+      transparent: true, opacity: 0.94, roughness: 0.2, metalness: 0.1,
+    });
+    const ringGeo = new THREE.TorusGeometry(0.85, 0.05, 8, 24);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd9e4 });
+    crystalList = meta.petals.map((p, i) => {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(p.x, p.y, p.z);
+      mesh.castShadow = true;
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = Math.PI / 2;
+      mesh.add(ring);
+      crystalGroup.add(mesh);
+      return { pos: new THREE.Vector3(p.x, p.y, p.z), mesh, taken: false, phase: i * 0.7, baseY: p.y };
+    });
   }
 
-  start() {
-    this.mode = 'play';
-    this.hud.setMode('play');
-    this.hud.hideOverlay();
-    this.audio.ensure();
-    this.hud.banner('F or G turns gravity over — the isle has a second floor', 3.4);
+  function buildWorld() {
+    const gen = generateWorld(state.seed);
+    world = gen.world;
+    meta = gen.meta;
+    if (view) view.dispose();
+    view = new WorldView(scene, world);
+    if (!sky) sky = createSky(scene, state.seed);
+    if (!petals) petals = createPetals(scene, 3);
+    if (!butterflies) butterflies = createButterflies(scene, 9);
+    if (!pollen) pollen = createPollen(scene, 21);
+    if (!bursts) bursts = createBursts(scene);
+    buildCrystals();
   }
 
-  restart() {
-    this.reset(this.seed);
-    this.start();
-  }
+  buildWorld();
+  player.placeAt(meta.spawn.x, meta.spawn.y, meta.spawn.z);
+  player.yaw = Math.PI; // face the plaza and the great pagoda
+  player.pitch = -0.04;
 
-  get selectedId() {
-    return idOf(HOTBAR[this.slot]);
-  }
-
-  selectSlot(index) {
-    this.slot = Math.max(0, Math.min(HOTBAR.length - 1, index));
-    this.hud.setSelected(this.slot);
-    this.syncHud();
-  }
-
-  cycleSlot(step) {
-    this.selectSlot((this.slot + step + HOTBAR.length) % HOTBAR.length);
-  }
-
-  flipGravity() {
-    if (this.mode !== 'play' || this.flipCooldown > 0) return;
-    this.player.flip();
-    this.flipCooldown = 0.22;
-    this.fallSpeed = 0;
-    this.audio.flip();
-    this.hud.banner(
-      this.player.gravityDir < 0 ? 'Gravity turned — you fall up' : 'Gravity righted — you fall down',
-      1.8,
-    );
-    this.syncHud();
-  }
-
-  toggleView() {
-    this.viewMode = this.viewMode === 'first' ? 'third' : 'first';
-    this.hud.banner(this.viewMode === 'third' ? 'Third-person view' : 'First-person view', 1.1);
-  }
-
-  pick() {
-    return castRay(this.world, this.player.eye(), this.player.look(), REACH);
-  }
-
-  primary() {
-    if (this.mode !== 'play') return;
-    const hit = this.pick();
-    if (!hit) return;
-
-    const id = this.world.get(hit.x, hit.y, hit.z);
-    if (id === AIR) return;
-    const def = defOf(id);
-
-    this.world.set(hit.x, hit.y, hit.z, AIR);
-    this.view.refreshCell(hit.x, hit.y, hit.z);
-    this.broken += 1;
-    this.score += 2;
-    if (def.placeable) this.inventory.set(id, Math.min(99, (this.inventory.get(id) || 0) + 1));
-
-    this.bursts.spawn(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, def.color, this.player.gravityDir, 8);
-    this.audio.breakBlock();
-    this.syncHud();
-  }
-
-  secondary() {
-    if (this.mode !== 'play') return;
-    const hit = this.pick();
-    if (!hit) return;
-
-    const x = hit.x + hit.nx;
-    const y = hit.y + hit.ny;
-    const z = hit.z + hit.nz;
-    if (this.world.get(x, y, z) !== AIR) return;
-
-    const id = this.selectedId;
-    const stock = this.inventory.get(id) || 0;
-    if (stock <= 0) {
-      this.audio.deny();
-      this.hud.banner(`No ${labelOf(id)} left — break some to restock`, 1.5);
-      return;
-    }
-    if (this.player.overlapsCell(x, y, z)) return;
-
-    this.world.set(x, y, z, id, this.player.gravityDir);
-    this.view.refreshCell(x, y, z);
-    this.inventory.set(id, stock - 1);
-    this.placed += 1;
-    this.score += 6;
-    this.audio.placeBlock();
-    this.syncHud();
-  }
-
-  collectPetals() {
-    const centre = this.player.centre();
-    for (const petal of this.petalSpots) {
-      if (petal.taken) continue;
-      const dx = petal.x - centre.x;
-      const dy = petal.y - centre.y;
-      const dz = petal.z - centre.z;
-      if (dx * dx + dy * dy + dz * dz > 3.6) continue;
-
-      petal.taken = true;
-      petal.mesh.visible = false;
-      this.petalsFound += 1;
-      this.score += 150;
-      this.audio.collect();
-      this.bursts.spawn(petal.x, petal.y, petal.z, 0xf7a8c2, this.player.gravityDir, 14);
-      this.hud.banner(`Petal ${this.petalsFound} of ${GOAL_PETALS}`, 1.7);
-      this.syncHud();
-      if (this.petalsFound >= GOAL_PETALS) this.win();
-    }
-  }
-
-  /** A hard landing costs spirit; resting on solid ground gives it back. */
-  land(travelled) {
-    if (this.player.onGround) {
-      if (this.fallSpeed > 18) {
-        const lost = Math.min(40, (this.fallSpeed - 18) * 2.4);
-        this.health -= lost;
-        this.audio.hurt();
-        this.hud.banner('That landing knocked the wind out of you', 1.4);
-        if (this.health <= 0) {
-          this.health = 0;
-          this.lose('The fall broke your spirit on the stone.');
-        }
+  // ---- voxel raycast (Amanatides & Woo DDA) ----
+  function raycastVoxel(origin, dir, maxDist) {
+    let x = Math.floor(origin.x);
+    let y = Math.floor(origin.y);
+    let z = Math.floor(origin.z);
+    const stepX = dir.x > 0 ? 1 : -1;
+    const stepY = dir.y > 0 ? 1 : -1;
+    const stepZ = dir.z > 0 ? 1 : -1;
+    const tDeltaX = dir.x !== 0 ? Math.abs(1 / dir.x) : Infinity;
+    const tDeltaY = dir.y !== 0 ? Math.abs(1 / dir.y) : Infinity;
+    const tDeltaZ = dir.z !== 0 ? Math.abs(1 / dir.z) : Infinity;
+    let tMaxX = dir.x !== 0 ? (dir.x > 0 ? (x + 1 - origin.x) : (origin.x - x)) * tDeltaX : Infinity;
+    let tMaxY = dir.y !== 0 ? (dir.y > 0 ? (y + 1 - origin.y) : (origin.y - y)) * tDeltaY : Infinity;
+    let tMaxZ = dir.z !== 0 ? (dir.z > 0 ? (z + 1 - origin.z) : (origin.z - z)) * tDeltaZ : Infinity;
+    let nx = 0, ny = 0, nz = 0;
+    let t = 0;
+    for (let i = 0; i < 128; i++) {
+      if (tMaxX < tMaxY && tMaxX < tMaxZ) {
+        x += stepX; t = tMaxX; tMaxX += tDeltaX; nx = -stepX; ny = 0; nz = 0;
+      } else if (tMaxY < tMaxZ) {
+        y += stepY; t = tMaxY; tMaxY += tDeltaY; nx = 0; ny = -stepY; nz = 0;
+      } else {
+        z += stepZ; t = tMaxZ; tMaxZ += tDeltaZ; nx = 0; ny = 0; nz = -stepZ;
       }
-      this.fallSpeed = 0;
-    } else if (Math.abs(this.player.vel.y) > this.fallSpeed) {
-      this.fallSpeed = Math.abs(this.player.vel.y);
-    }
-    if (this.health > 0 && this.health < 100) this.health = Math.min(100, this.health + travelled * 2.2);
-  }
-
-  checkFall() {
-    const y = this.player.pos.y;
-    if (y < CLOUD_SEA_Y + 1) {
-      this.lose('You missed the isle. The cloud sea closed over you.');
-    } else if (y > VOID_Y) {
-      this.lose('Gravity carried you up past the last petal into the empty sky.');
-    }
-  }
-
-  win() {
-    if (this.mode === 'won') return;
-    this.mode = 'won';
-    this.health = Math.max(this.health, 1);
-    this.hud.setMode('won');
-    this.hud.showOverlay('won', {
-      summary: `Score ${this.score} · ${this.placed} blocks set · ${this.broken} broken`,
-    });
-    this.audio.win();
-    if (this.onEnd) this.onEnd('won');
-  }
-
-  lose(reason) {
-    if (this.mode === 'lost') return;
-    this.mode = 'lost';
-    this.hud.setMode('lost');
-    this.hud.showOverlay('lost', {
-      reason,
-      summary: `Petals ${this.petalsFound} / ${GOAL_PETALS} · Score ${this.score} · ${this.placed} blocks set`,
-    });
-    this.audio.lose();
-    if (this.onEnd) this.onEnd('lost');
-  }
-
-  syncHud() {
-    this.hud.update({
-      petals: this.petalsFound,
-      goal: GOAL_PETALS,
-      score: this.score,
-      placed: this.placed,
-      health: this.health,
-      inventory: this.inventory,
-      slot: this.slot,
-    });
-  }
-
-  updateCamera() {
-    const camera = this.camera;
-    const setFov = (fov) => {
-      if (camera.fov !== fov) {
-        camera.fov = fov;
-        camera.updateProjectionMatrix();
+      if (t > maxDist) return null;
+      const id = world.get(x, y, z);
+      if (id !== AIR && defOf(id).solid) {
+        return { x, y, z, nx, ny, nz, id, dist: t };
       }
-    };
-
-    if (this.cameraOverride) {
-      camera.position.copy(this.cameraOverride.position);
-      camera.lookAt(this.cameraOverride.target);
-      setFov(this.cameraOverride.fov ?? VIEW.fov);
-      return;
     }
+    return null;
+  }
 
-    if (this.mode === 'title') {
-      const sway = Math.sin(this.time * 0.08) * 8;
-      camera.position.set(sway, 56 + Math.sin(this.time * 0.11) * 1.6, 104);
-      camera.lookAt(0, 36, -6);
-      setFov(56);
-      return;
+  function nearestCrystal() {
+    const c = player.centre();
+    let best = null, bestD = Infinity;
+    for (const cr of crystalList) {
+      if (cr.taken) continue;
+      const d = cr.pos.distanceTo(c);
+      if (d < bestD) { bestD = d; best = cr; }
     }
+    return { crystal: best, dist: bestD };
+  }
 
-    if (this.viewMode === 'third') {
-      const around = this.player.centre();
-      const view = this.player.look();
-      camera.position.set(
-        around.x - view.x * VIEW.thirdDistance,
-        around.y - view.y * VIEW.thirdDistance + VIEW.thirdHeight,
-        around.z - view.z * VIEW.thirdDistance,
-      );
-      camera.lookAt(around.x + view.x * 7, around.y + view.y * 7, around.z + view.z * 7);
-      setFov(VIEW.fov);
+  function collectCrystal(cr) {
+    cr.taken = true;
+    cr.mesh.visible = false;
+    state.crystals++;
+    state.score += 100;
+    audio.pickup();
+    bursts.spawn(cr.pos.x, cr.pos.y, cr.pos.z, CRYSTAL_COLOR, player.gravityDir, 14);
+    hud.setCrystals(state.crystals);
+    hud.setScore(state.score);
+    if (state.crystals >= GOAL_PETALS) {
+      state.score += 500;
+      state.won = true;
+      hud.setScore(state.score);
+      audio.win();
+      hud.showWin(state.score);
+      state.mode = 'title';
     } else {
-      camera.position.copy(this.player.eye());
-      camera.rotation.set(this.player.pitch, this.player.yaw + Math.PI, 0, 'YXZ');
-      setFov(VIEW.fov);
+      hud.toast(`🌸 Sky-crystal ${state.crystals}/${GOAL_PETALS} — ${GOAL_PETALS - state.crystals} to go!`);
+      if (state.crystals === GOAL_PETALS - 1) audio.chime();
     }
   }
 
-  updateAvatar() {
-    const feet = this.player.pos;
-    this.avatar.position.set(feet.x, feet.y, feet.z);
-    this.avatar.rotation.set(this.player.gravityDir > 0 ? 0 : Math.PI, this.player.yaw, 0, 'YXZ');
-
-    const swing = Math.sin(this.player.walkPhase) * 0.55;
-    const { legs, arms } = this.avatar.userData;
-    legs[0].rotation.x = swing;
-    legs[1].rotation.x = -swing;
-    arms[0].rotation.x = -swing * 0.6;
-    arms[1].rotation.x = swing * 0.6;
-
-    this.avatar.visible = this.viewMode === 'third' || this.mode !== 'play';
+  function breakBlock() {
+    const hit = raycastVoxel(player.eye(), player.look(), REACH);
+    if (!hit) return;
+    const def = defOf(hit.id);
+    const prev = world.set(hit.x, hit.y, hit.z, AIR, 1);
+    if (prev === AIR) return;
+    view.refreshCell(hit.x, hit.y, hit.z);
+    state.score += 5;
+    const name = nameOf(hit.id);
+    if (state.stock[name] !== undefined && state.stock[name] < 99) state.stock[name]++;
+    audio.breakBlock();
+    bursts.spawn(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5, def.color, player.gravityDir, 8);
+    hud.setScore(state.score);
   }
 
-  animatePetals(dt) {
-    for (const petal of this.petalSpots) {
-      if (petal.taken) continue;
-      petal.phase += dt;
-      petal.mesh.rotation.y += dt * 0.9;
-      petal.mesh.position.y = petal.y + Math.sin(petal.phase * 1.5) * 0.16;
-      petal.mesh.position.x = petal.x + Math.sin(petal.phase * 0.6) * 0.05;
-    }
-  }
-
-  update(dt, input) {
-    this.time += dt;
-    this.flipCooldown = Math.max(0, this.flipCooldown - dt);
-    this.hud.tick(dt);
-
-    this.view.update(dt);
-    this.petalFall.update(dt);
-    this.butterflies.update(dt);
-    this.pollen.update(dt);
-    this.bursts.update(dt);
-    this.animatePetals(dt);
-
-    const charged = this.petalsFound / GOAL_PETALS;
-    this.hallLight.intensity = 3.8 + charged * 1.8 + Math.sin(this.time * 3.1) * 0.18;
-
-    if (this.mode !== 'play') {
-      this.updateAvatar();
-      this.updateCamera();
-      this.aim.visible = false;
+  function placeBlock() {
+    const hit = raycastVoxel(player.eye(), player.look(), REACH);
+    if (!hit) return;
+    const name = HOTBAR[state.hotbarIndex];
+    if (state.stock[name] <= 0) {
+      audio.denied();
+      hud.toast(`Out of ${name} — break some blocks to restock!`);
       return;
     }
+    const px = hit.x + hit.nx, py = hit.y + hit.ny, pz = hit.z + hit.nz;
+    if (world.get(px, py, pz) !== AIR) return;
+    if (player.overlapsCell(px, py, pz)) return;
+    world.set(px, py, pz, idOf(name), player.gravityDir);
+    view.refreshCell(px, py, pz);
+    state.stock[name]--;
+    state.blocksPlaced++;
+    state.score += 2;
+    audio.placeBlock();
+    bursts.spawn(px + 0.5, py + 0.5, pz + 0.5, defOf(idOf(name)).color, player.gravityDir, 5);
+    hud.setBlocks(state.blocksPlaced);
+    hud.setScore(state.score);
+    hud.setHotbarStock(state.hotbarIndex, state.stock[name]);
+  }
 
-    const yaw = this.player.yaw;
-    const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
-    const right = new THREE.Vector3().crossVectors(forward, UP).normalize();
-    const wish = new THREE.Vector3()
-      .addScaledVector(forward, input.forward)
-      .addScaledVector(right, input.right);
-    if (wish.lengthSq() > 0) wish.normalize();
-
-    this.player.step(this.world, dt, wish, input.jump);
-    this.land(dt);
-    if (this.mode !== 'play') {
-      this.updateAvatar();
-      this.updateCamera();
-      return;
-    }
-    this.updateAvatar();
-    this.updateCamera();
-
-    this.collectPetals();
-    this.checkFall();
-
-    const hit = this.pick();
-    if (hit) {
-      this.aim.visible = true;
-      this.aim.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);
+  function flipGravity() {
+    player.flip();
+    audio.flip();
+    hud.setFlipped(player.gravityDir < 0);
+    if (player.gravityDir < 0) {
+      state.score += 10;
+      hud.setScore(state.score);
+      hud.banner('🌀 GRAVITY FLIPPED — you walk the underside now! Press F to flip back.');
     } else {
-      this.aim.visible = false;
+      hud.banner('🌀 Gravity restored — feet on the grass again.');
+    }
+  }
+
+  function start() {
+    if (state.started) return;
+    state.started = true;
+    state.mode = 'play';
+    audio.resume();
+    hud.hideTitle();
+    canvas.requestPointerLock?.();
+  }
+
+  function restart() {
+    buildWorld();
+    player.placeAt(meta.spawn.x, meta.spawn.y, meta.spawn.z);
+    player.yaw = Math.PI;
+    player.pitch = -0.04;
+    player.gravityDir = 1;
+    state.score = 0;
+    state.crystals = 0;
+    state.blocksPlaced = 0;
+    state.won = false;
+    state.mode = state.started ? 'play' : 'title';
+    HOTBAR.forEach((name, i) => {
+      state.stock[name] = START_STOCK;
+      hud.setHotbarStock(i, START_STOCK);
+    });
+    hud.setCrystals(0);
+    hud.setScore(0);
+    hud.setBlocks(0);
+    hud.setFlipped(false);
+    hud.setHotbar(state.hotbarIndex);
+    if (!state.started) hud.showTitle();
+    else hud.hideTitle();
+    hud.toast('World rebuilt — fresh start!');
+  }
+
+  function setMode(m) {
+    state.mode = m;
+  }
+
+  function wishVector() {
+    const k = state.keys;
+    let fx = 0, fz = 0;
+    if (k['KeyW'] || k['ArrowUp']) fz += 1;
+    if (k['KeyS'] || k['ArrowDown']) fz -= 1;
+    if (k['KeyA'] || k['ArrowLeft']) fx -= 1;
+    if (k['KeyD'] || k['ArrowRight']) fx += 1;
+    const len = Math.hypot(fx, fz);
+    if (len > 0) { fx /= len; fz /= len; }
+    // Camera forward on the ground plane, from yaw. look() is +Z forward.
+    const sy = Math.sin(player.yaw), cy = Math.cos(player.yaw);
+    // forward = (sin yaw, cos yaw); right = forward × up = (-cos yaw, sin yaw)
+    return { x: fz * sy - fx * cy, z: fz * cy + fx * sy };
+  }
+
+  function update(dt) {
+    state.titleTime += dt;
+    sky.update(dt);
+    petals.update(dt);
+    butterflies.update(dt);
+    pollen.update(dt);
+    bursts.update(dt);
+    view.update(dt);
+    const t = state.titleTime;
+    for (const cr of crystalList) {
+      if (cr.taken) continue;
+      cr.mesh.rotation.y += dt * 1.4;
+      cr.mesh.position.y = cr.baseY + Math.sin(t * 1.6 + cr.phase) * 0.25;
     }
 
-    this.syncHud();
+    if (state.mode === 'title' && !state.won) {
+      // Slow cinematic orbit over the whole archipelago.
+      const a = t * 0.045;
+      camera.position.set(Math.sin(a) * 96, 62 + Math.sin(t * 0.11) * 6, Math.cos(a) * 96 - 2);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(0, 33, -2);
+      avatar.visible = true;
+      avatar.position.copy(player.pos);
+      avatar.rotation.set(0, Math.PI * 0.75 + t * 0.1, 0);
+      return;
+    }
+
+    // --- live play ---
+    const jump = !!state.keys['Space'];
+    const wish = wishVector();
+    player.step(world, dt, wish, jump);
+    if (jump) state.keys['Space'] = false;
+
+    if (player.moving && player.onGround) {
+      state.stepTimer += dt;
+      if (state.stepTimer > 0.38) {
+        state.stepTimer = 0;
+        audio.footstep();
+      }
+    } else {
+      state.stepTimer = 0.2;
+    }
+
+    // Fell off the world? Put the villager back on the plaza path.
+    if (player.pos.y < CLOUD_SEA_Y - 12 || player.pos.y > VOID_Y) {
+      player.placeAt(meta.spawn.x, meta.spawn.y, meta.spawn.z);
+      player.gravityDir = 1;
+      hud.setFlipped(false);
+      hud.toast('You tumbled into the cloud sea — back to the plaza!');
+    }
+
+    const { crystal, dist } = nearestCrystal();
+    if (crystal && dist < 1.7) collectCrystal(crystal);
+
+    // Mode: hunt when a crystal is close, flip when upside-down, else play.
+    if (!state.won) {
+      if (crystal && dist < 9) {
+        if (state.mode !== 'hunt') hud.setPrompt('🌸 A sky-crystal is near — reach for it!');
+        state.mode = 'hunt';
+      } else if (player.gravityDir < 0) {
+        if (state.mode !== 'flip') hud.setPrompt('🌀 Upside-down! F flips gravity back.');
+        state.mode = 'flip';
+      } else {
+        if (state.mode !== 'play') hud.setPrompt('');
+        state.mode = 'play';
+      }
+    }
+
+    // --- avatar ---
+    const up = player.gravityDir;
+    avatar.visible = state.thirdPerson;
+    avatar.position.copy(player.pos);
+    avatar.rotation.set(0, player.yaw + Math.PI, up < 0 ? Math.PI : 0);
+    const swing = player.moving && player.onGround ? Math.sin(player.walkPhase) * 0.55 : 0;
+    const u = avatar.userData;
+    u.legL.rotation.x = swing;
+    u.legR.rotation.x = -swing;
+    u.armL.rotation.x = -swing * 0.8;
+    u.armR.rotation.x = swing * 0.8;
+
+    // --- camera ---
+    const eye = player.eye();
+    const look = player.look();
+    camera.up.set(0, up, 0);
+    if (state.thirdPerson) {
+      const centre = player.centre();
+      const back = new THREE.Vector3(-look.x, 0, -look.z).normalize();
+      camera.position.copy(centre).addScaledVector(back, VIEW.thirdDistance);
+      camera.position.y += up * VIEW.thirdHeight;
+      const target = centre.clone().addScaledVector(look, 3);
+      camera.lookAt(target);
+    } else {
+      camera.position.copy(eye);
+      camera.lookAt(eye.clone().add(look));
+    }
   }
+
+  // ---- input ----
+  function onKeyDown(e) {
+    if (e.code === 'Space') e.preventDefault();
+    if (e.repeat) return;
+    state.keys[e.code] = true;
+    if (e.code === 'KeyF' || e.code === 'KeyG') {
+      if (state.mode !== 'title') flipGravity();
+      return;
+    }
+    if (e.code === 'KeyV') {
+      state.thirdPerson = !state.thirdPerson;
+      hud.toast(state.thirdPerson ? 'Third-person camera' : 'First-person camera');
+      return;
+    }
+    if (e.code === 'KeyR') { restart(); return; }
+    if (e.code === 'KeyM') {
+      audio.setMuted(!audio.isMuted());
+      hud.toast(audio.isMuted() ? 'Sound muted' : 'Sound on');
+      return;
+    }
+    if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' ||
+        e.code === 'Digit4' || e.code === 'Digit5' || e.code === 'Digit6' ||
+        e.code === 'Digit7') {
+      state.hotbarIndex = Number(e.code.slice(-1)) - 1;
+      hud.setHotbar(state.hotbarIndex);
+      return;
+    }
+    if (state.mode === 'title' && !state.won) {
+      if (e.code === 'Enter') start();
+    }
+  }
+  function onKeyUp(e) {
+    state.keys[e.code] = false;
+  }
+  function onMouseMove(e) {
+    if (!state.pointerLocked || state.mode === 'title') return;
+    player.yaw -= e.movementX * 0.0022;
+    player.pitch -= e.movementY * 0.0022 * player.gravityDir;
+    player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch));
+  }
+  function onMouseDown(e) {
+    if (state.mode === 'title') { start(); return; }
+    if (!state.pointerLocked) {
+      canvas.requestPointerLock?.();
+      return;
+    }
+    audio.resume();
+    if (e.button === 0) breakBlock();
+    else if (e.button === 2) placeBlock();
+  }
+  function onWheel(e) {
+    if (state.mode === 'title') return;
+    const dir = e.deltaY > 0 ? 1 : -1;
+    state.hotbarIndex = (state.hotbarIndex + dir + HOTBAR.length) % HOTBAR.length;
+    hud.setHotbar(state.hotbarIndex);
+  }
+  function onPointerLockChange() {
+    state.pointerLocked = document.pointerLockElement === canvas;
+  }
+  function onContextMenu(e) {
+    e.preventDefault();
+  }
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('mousemove', onMouseMove);
+  canvas.addEventListener('mousedown', onMouseDown);
+  window.addEventListener('wheel', onWheel, { passive: true });
+  document.addEventListener('pointerlockchange', onPointerLockChange);
+  canvas.addEventListener('contextmenu', onContextMenu);
+
+  hud.setCrystals(0);
+  hud.setScore(0);
+  hud.setBlocks(0);
+  hud.setHotbar(0);
+  HOTBAR.forEach((name, i) => hud.setHotbarStock(i, START_STOCK));
+  hud.showTitle();
+
+  return {
+    state, player, avatar, audio, hud,
+    get world() { return world; },
+    get meta() { return meta; },
+    get view() { return view; },
+    get crystals() { return crystalList; },
+    get crystalGroup() { return crystalGroup; },
+    start, restart, update, setMode, flipGravity, breakBlock, placeBlock,
+    nearestCrystal, raycastVoxel,
+  };
 }
+
+export { STEP };

@@ -1,67 +1,52 @@
-// The island as a handful of instanced draws: solid blocks, light-catching cap plates, warm glow
-// pieces, pond water and crossed flower quads. A broken or placed block rewrites only its own
-// instances, so building stays cheap.
-
 import * as THREE from '../vendor/three.module.min.js';
 import { BLOCK, defOf } from './blocks.js';
+import { World } from './world.js';
 import { CUBE, capGeometry, crossGeometry } from './geometry.js';
-
-const GONE = new THREE.Matrix4().makeScale(0, 0, 0);
-const tint = new THREE.Color();
-const matrix = new THREE.Matrix4();
-const spin = new THREE.Quaternion();
-const here = new THREE.Vector3();
-const scale = new THREE.Vector3();
 
 const PLANTED = new Set([BLOCK.flowerYellow, BLOCK.flowerWhite]);
 
-function sparkle(x, y, z) {
-  const n = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
-  return n - Math.floor(n);
-}
-
-/** One instanced layer with a pool of retired seats. */
 class Layer {
-  constructor(geometry, material, capacity, { shadow = true } = {}) {
-    this.capacity = Math.max(1, capacity);
-    this.mesh = new THREE.InstancedMesh(geometry, material, this.capacity);
-    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  constructor(geometry, material, capacity, opts = {}) {
+    const shadow = opts.shadow !== false;
+    this.geometry = geometry;
+    this.material = material;
+    this.capacity = capacity;
+    this.mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    this.mesh.name = 'island';
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = shadow;
     this.mesh.receiveShadow = shadow;
-    this.mesh.name = 'island';
-    for (let i = 0; i < this.capacity; i += 1) this.mesh.setMatrixAt(i, GONE);
-    this.mesh.count = this.capacity;
+    this.seats = [];
+    for (let i = 0; i < capacity; i++) this.seats.push(i);
     this.next = 0;
-    this.free = [];
+    const m = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < capacity; i++) this.mesh.setMatrixAt(i, m);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.needsUpdate = false;
   }
-
   claim() {
-    if (this.free.length > 0) return this.free.pop();
-    if (this.next >= this.capacity) return -1;
-    this.next += 1;
-    return this.next - 1;
+    if (this.seats.length > 0) return this.seats.pop();
+    if (this.next < this.capacity) return this.next++;
+    return -1;
   }
-
-  write(index, transform, color) {
-    if (index < 0) return;
+  write(index, transform, colour) {
     this.mesh.setMatrixAt(index, transform);
-    this.mesh.setColorAt(index, tint.set(color));
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    // setColorAt creates the instanceColor attribute on first use — the
+    // old guard (`if (this.mesh.instanceColor)`) never fired, so every
+    // block rendered in the material's plain white. Always set the colour.
+    this.mesh.setColorAt(index, colour);
+    this.needsUpdate = true;
   }
-
   erase(index) {
-    if (index < 0) return;
-    this.mesh.setMatrixAt(index, GONE);
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.free.push(index);
+    const m = new THREE.Matrix4().makeScale(0, 0, 0);
+    this.mesh.setMatrixAt(index, m);
+    this.seats.push(index);
+    this.needsUpdate = true;
   }
-
   dispose() {
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
-    this.mesh.removeFromParent();
+    if (this.mesh.parent) this.mesh.parent.remove(this.mesh);
   }
 }
 
@@ -71,7 +56,7 @@ export class WorldView {
     this.world = world;
     this.group = new THREE.Group();
     this.group.name = 'sakuraHollow';
-    this.scene.add(this.group);
+    scene.add(this.group);
     this.slots = new Map();
     this.layers = null;
     this.materials = null;
@@ -79,185 +64,209 @@ export class WorldView {
     this.rebuild();
   }
 
-  /** A block with solid neighbours on all six sides can never be seen; skip it. */
+  sparkle(x, y, z) {
+    const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
+    return s - Math.floor(s);
+  }
+
   buried(cell) {
     const { x, y, z } = cell;
-    return this.world.isSolid(x + 1, y, z) && this.world.isSolid(x - 1, y, z)
-      && this.world.isSolid(x, y + 1, z) && this.world.isSolid(x, y - 1, z)
-      && this.world.isSolid(x, y, z + 1) && this.world.isSolid(x, y, z - 1);
+    const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    for (const [dx, dy, dz] of dirs) {
+      if (!this.world.isSolid(x + dx, y + dy, z + dz)) return false;
+    }
+    return true;
   }
 
   count() {
-    const n = { solid: 0, cap: 0, glow: 0, water: 0, plant: 0 };
+    const c = { solid: 0, cap: 0, glow: 0, water: 0, plant: 0 };
     for (const cell of this.world.cells.values()) {
-      const { id, x, y, z, capDir } = cell;
-      const def = defOf(id);
-      if (id === BLOCK.water) { n.water += 1; continue; }
-      if (PLANTED.has(id)) { n.plant += 1; continue; }
+      const id = cell.id;
+      const d = defOf(id);
+      if (id === BLOCK.water) {
+        c.water++;
+        continue;
+      }
+      if (PLANTED.has(id)) {
+        c.plant++;
+        continue;
+      }
       if (this.buried(cell)) continue;
-
-      n.solid += 1;
-      if (def.glow >= 0.5) n.glow += 1;
-      if (def.cap && !this.world.isSolid(x, y + capDir, z)) n.cap += 1;
+      c.solid++;
+      if (d.glow >= 0.5) c.glow++;
+      const cd = cell.capDir || 1;
+      if (d.cap && !this.world.isSolid(cell.x, cell.y + cd, cell.z)) c.cap++;
     }
-    return n;
+    return c;
   }
 
   buildLayers(need) {
-    const solid = new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.85, metalness: 0.02, flatShading: true,
-    });
-    const cap = new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.92, metalness: 0.01, flatShading: true,
-    });
-    const glow = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const water = new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.25, metalness: 0.1,
-      transparent: true, opacity: 0.78, depthWrite: false, flatShading: true,
-    });
-    const plant = new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.9, flatShading: true, side: THREE.DoubleSide,
-    });
-    this.materials = { solid, cap, glow, water, plant };
-
-    const cross = crossGeometry(0.92, 0.92);
-    const pad = 200;
-    this.layers = {
-      solid: new Layer(CUBE, solid, need.solid + pad),
-      cap: new Layer(capGeometry(), cap, need.cap + pad),
-      glow: new Layer(CUBE, glow, need.glow + pad, { shadow: false }),
-      water: new Layer(CUBE, water, need.water + pad, { shadow: false }),
-      plant: new Layer(cross, plant, need.plant + pad, { shadow: false }),
+    const mats = {
+      solid: new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true, roughness: 0.85 }),
+      cap: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 }),
+      glow: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      water: new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.78, depthWrite: false, roughness: 0.25 }),
+      plant: new THREE.MeshStandardMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
     };
-    for (const layer of Object.values(this.layers)) this.group.add(layer.mesh);
+    const layers = {
+      solid: new Layer(CUBE, mats.solid, need + 200, { shadow: true }),
+      cap: new Layer(capGeometry(), mats.cap, need + 200, { shadow: true }),
+      glow: new Layer(CUBE, mats.glow, need + 200, { shadow: false }),
+      water: new Layer(CUBE, mats.water, need + 200, { shadow: false }),
+      plant: new Layer(crossGeometry(0.92, 0.92), mats.plant, need + 200, { shadow: false }),
+    };
+    for (const l of Object.values(layers)) this.group.add(l.mesh);
+    this.materials = mats;
+    this.layers = layers;
   }
 
-  rebuild() {
+  rebuild() { // disposes old layers and redraws every occupied cell
     if (this.layers) {
-      for (const layer of Object.values(this.layers)) layer.dispose();
-      this.layers = null;
+      for (const l of Object.values(this.layers)) l.dispose();
     }
     this.slots.clear();
-    this.buildLayers(this.count());
-    for (const cell of this.world.cells.values()) this.draw(cell);
-    for (const layer of Object.values(this.layers)) {
-      layer.mesh.instanceMatrix.needsUpdate = true;
-      if (layer.mesh.instanceColor) layer.mesh.instanceColor.needsUpdate = true;
+    const counts = this.count();
+    const need = counts.solid + counts.cap + counts.glow + counts.water + counts.plant;
+    this.buildLayers(need);
+    for (const cell of this.world.cells.values()) {
+      this.draw(cell);
+    }
+    for (const l of Object.values(this.layers)) {
+      l.mesh.instanceMatrix.needsUpdate = true;
+      if (l.mesh.instanceColor) l.mesh.instanceColor.needsUpdate = true;
     }
     return this;
   }
 
   solidTint(id, x, y, z, spread = 0.08) {
     const def = defOf(id);
-    return tint.set(def.color).multiplyScalar(0.95 + sparkle(x, y, z) * spread).getHex();
+    const c = new THREE.Color(def.color);
+    const s = this.sparkle(x, y, z);
+    c.multiplyScalar(1 + (s - 0.5) * spread);
+    return c;
   }
 
   capTint(id, x, y, z) {
-    return tint.set(defOf(id).cap).multiplyScalar(0.97 + sparkle(x + 5, y, z + 2) * 0.07).getHex();
+    const def = defOf(id);
+    const capColor = def.cap || def.color;
+    const c = new THREE.Color(capColor);
+    const s = this.sparkle(x + 1, y + 2, z + 3);
+    c.multiplyScalar(1 + (s - 0.5) * 0.06);
+    return c;
   }
 
-  place(key, layerName, px, py, pz, sx, sy, sz, color) {
-    const seat = this.layers[layerName].claim();
-    if (seat < 0) {
+  place(key, layerName, px, py, pz, sx, sy, sz, colour) {
+    const layer = this.layers[layerName];
+    let seat = layer.claim();
+    if (seat === -1) {
       this.rebuild();
-      this.place(key, layerName, px, py, pz, sx, sy, sz, color);
-      return;
+      seat = this.layers[layerName].claim();
+      if (seat === -1) return;
     }
-    here.set(px, py, pz);
-    scale.set(sx, sy, sz);
-    matrix.compose(here, spin, scale);
-    this.layers[layerName].write(seat, matrix, color);
-    const list = this.slots.get(key);
-    if (list === undefined) this.slots.set(key, [{ layerName, seat }]);
-    else list.push({ layerName, seat });
+    const m = new THREE.Matrix4();
+    m.compose(new THREE.Vector3(px, py, pz), new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz));
+    layer.write(seat, m, colour);
+    if (!this.slots.has(key)) this.slots.set(key, []);
+    this.slots.get(key).push({ layerName, seat });
   }
 
   draw(cell) {
-    const { id, x, y, z, capDir } = cell;
+    const { x, y, z, id, capDir } = cell;
+    const key = x + ',' + y + ',' + z;
     const def = defOf(id);
-    const key = `${x},${y},${z}`;
-    const cx = x + 0.5;
-    const cy = y + 0.5;
-    const cz = z + 0.5;
-    spin.identity();
-
-    if (PLANTED.has(id)) {
-      const s = 0.8 + sparkle(x, z, y) * 0.4;
-      this.place(key, 'plant', cx, y, cz, s, s * (0.85 + sparkle(z, x, y) * 0.3), s, def.color);
-      return;
-    }
-
+    const cd = capDir || 1;
     if (id === BLOCK.water) {
-      this.place(key, 'water', cx, cy - 0.08, cz, 1.0, 0.84, 1.0, def.color);
+      const colour = this.solidTint(id, x, y, z, 0.04).multiplyScalar(0.9);
+      this.place(key, 'water', x + 0.5, y + 0.5 - 0.08, z + 0.5, 0.84, 0.84, 0.84, colour);
       return;
     }
-
+    if (PLANTED.has(id)) {
+      const colour = this.solidTint(id, x, y, z, 0.12);
+      this.place(key, 'plant', x + 0.5, y + 0.0, z + 0.5, 1, 1, 1, colour);
+      return;
+    }
     if (this.buried(cell)) return;
-
     if (id === BLOCK.lantern) {
-      this.place(key, 'solid', cx, cy, cz, 0.72, 0.86, 0.72, this.solidTint(id, x, y, z));
-      this.place(key, 'glow', cx, cy + 0.12, cz, 0.46, 0.5, 0.46, 0xffd49a);
+      const solidColour = this.solidTint(id, x, y, z);
+      this.place(key, 'solid', x + 0.5, y + 0.43, z + 0.5, 0.72, 0.86, 0.72, solidColour);
+      const glowColour = new THREE.Color(0xffd49a);
+      this.place(key, 'glow', x + 0.5, y + 1.0, z + 0.5, 0.35, 0.35, 0.35, glowColour);
       return;
     }
-
     if (id === BLOCK.petalbase) {
-      this.place(key, 'solid', cx, cy, cz, 0.94, 0.9, 0.94, this.solidTint(id, x, y, z));
-      this.place(key, 'glow', cx, cy + 0.42, cz, 0.6, 0.1, 0.6, 0xf3a9bd);
+      const solidColour = this.solidTint(id, x, y, z);
+      this.place(key, 'solid', x + 0.5, y + 0.5, z + 0.5, 0.95, 0.95, 0.95, solidColour);
+      const glowColour = new THREE.Color(0xf3a9bd);
+      this.place(key, 'glow', x + 0.5, y + 1.0, z + 0.5, 0.9, 0.12, 0.9, glowColour);
       return;
     }
-
     if (id === BLOCK.gold) {
-      this.place(key, 'solid', cx, cy, cz, 0.9, 0.9, 0.9, this.solidTint(id, x, y, z, 0.1));
-      this.place(key, 'glow', cx, cy, cz, 0.62, 0.62, 0.62, 0xf5cd7c);
+      const solidColour = this.solidTint(id, x, y, z);
+      this.place(key, 'solid', x + 0.5, y + 0.5, z + 0.5, 1, 1, 1, solidColour);
+      const glowColour = new THREE.Color(0xf5cd7c);
+      this.place(key, 'glow', x + 0.5, y + 0.5, z + 0.5, 0.6, 0.6, 0.6, glowColour);
+      if (def.cap && !this.world.isSolid(x, y + cd, z)) {
+        const cc = this.capTint(id, x, y, z);
+        this.place(key, 'cap', x + 0.5, y + cd * 0.45, z + 0.5, 0.97, 0.12, 0.97, cc);
+      }
       return;
     }
-
-    const wobble = (sparkle(x, y, z) - 0.5) * 0.045;
-    this.place(key, 'solid', cx, cy, cz, 1 + wobble, 1, 1 + wobble, this.solidTint(id, x, y, z));
-
-    if (def.cap && !this.world.isSolid(x, y + capDir, z)) {
-      this.place(key, 'cap', cx, cy + capDir * 0.45, cz, 0.97, 1, 0.97, this.capTint(id, x, y, z));
+    const wobble = (this.sparkle(x, y, z) - 0.5) * 0.045;
+    const sx = 1 + wobble;
+    const solidColour = this.solidTint(id, x, y, z);
+    this.place(key, 'solid', x + 0.5, y + 0.5, z + 0.5, sx, 1, sx, solidColour);
+    if (def.cap && !this.world.isSolid(x, y + cd, z)) {
+      const cc = this.capTint(id, x, y, z);
+      this.place(key, 'cap', x + 0.5, y + cd * 0.45, z + 0.5, 0.97, 0.12, 0.97, cc);
     }
     if (def.glow >= 0.5) {
-      this.place(key, 'glow', cx, cy, cz, 0.6, 0.6, 0.6, def.color);
+      const gc = new THREE.Color(def.color).multiplyScalar(1.2);
+      this.place(key, 'glow', x + 0.5, y + 0.5, z + 0.5, 0.5, 0.5, 0.5, gc);
     }
   }
 
   clear(key) {
-    const list = this.slots.get(key);
-    if (list === undefined) return;
-    for (const item of list) this.layers[item.layerName].erase(item.seat);
+    const slots = this.slots.get(key);
+    if (!slots) return;
+    for (const s of slots) {
+      this.layers[s.layerName].erase(s.seat);
+    }
     this.slots.delete(key);
   }
 
-  /** Redraw a cell and its six neighbours so caps react to a fresh hole or block. */
   refreshCell(x, y, z) {
-    const targets = [[x, y, z], [x + 1, y, z], [x - 1, y, z], [x, y + 1, z], [x, y - 1, z], [x, y, z + 1], [x, y, z - 1]];
-    for (const [tx, ty, tz] of targets) {
-      const key = `${tx},${ty},${tz}`;
-      this.clear(key);
-      const cell = this.world.entry(tx, ty, tz);
-      if (cell !== undefined) this.draw(cell);
+    const key = x + ',' + y + ',' + z;
+    this.clear(key);
+    const cell = this.world.entry(x, y, z);
+    if (cell) this.draw(cell);
+    const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    for (const [dx, dy, dz] of dirs) {
+      const nx = x + dx, ny = y + dy, nz = z + dz;
+      const nkey = nx + ',' + ny + ',' + nz;
+      this.clear(nkey);
+      const ncell = this.world.entry(nx, ny, nz);
+      if (ncell) this.draw(ncell);
     }
-    for (const layer of Object.values(this.layers)) {
-      if (layer.mesh.instanceColor) layer.mesh.instanceColor.needsUpdate = true;
+    for (const l of Object.values(this.layers)) {
+      l.mesh.instanceMatrix.needsUpdate = true;
+      if (l.mesh.instanceColor) l.mesh.instanceColor.needsUpdate = true;
     }
   }
 
   update(dt) {
     this.time += dt;
-    const ripple = 0.9 + Math.sin(this.time * 1.7) * 0.05;
-    this.materials.water.opacity = 0.72 + Math.sin(this.time * 1.3) * 0.05;
-    this.materials.water.color.setRGB(ripple, ripple, ripple);
-    this.materials.glow.color.setScalar(0.94 + Math.sin(this.time * 2.1) * 0.05);
+    const waterMat = this.materials.water;
+    waterMat.opacity = 0.72 + Math.sin(this.time) * 0.05;
+    const b = 0.9 + Math.sin(this.time * 1.3) * 0.05;
+    waterMat.color.setScalar(b);
+    const gmat = this.materials.glow;
+    const g = 0.85 + Math.sin(this.time * 2) * 0.15;
+    gmat.color.setScalar(g);
   }
 
   dispose() {
-    if (this.layers) {
-      for (const layer of Object.values(this.layers)) layer.dispose();
-      this.layers = null;
-    }
+    if (this.layers) for (const l of Object.values(this.layers)) l.dispose();
     this.slots.clear();
-    this.group.removeFromParent();
+    if (this.group.parent) this.group.parent.remove(this.group);
   }
 }
