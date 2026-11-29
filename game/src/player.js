@@ -1,150 +1,79 @@
-// The traveller. A thin upright box that stands on whatever surface its gravity points at.
-// `pos.y` is the touching edge: the soles when gravity pulls down, the crown when it pulls up.
-// Flipping rolls the body over its middle, so the feet land on the ceiling overhead.
+import { WORLD, PLAYER, GRAVITY } from './config.js';
 
-import * as THREE from '../vendor/three.module.min.js';
-import { PLAYER } from './config.js';
+export function createPlayer(world) {
+  const body = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0, onGround: false, gravitySign: 1 };
+  const w = PLAYER.width, h = PLAYER.height;
 
-const HALF = PLAYER.width / 2;
-const SKIN = 1e-4;
-const MID = PLAYER.height / 2;
-
-export class Player {
-  constructor() {
-    this.pos = new THREE.Vector3(0, 26, 0);
-    this.vel = new THREE.Vector3();
-    this.gravityDir = 1;
-    this.onGround = false;
-    this.yaw = 0;
-    this.pitch = 0;
-    this.walkPhase = 0;
-    this.moving = false;
+  function spawn(x, y, z) {
+    body.x = x; body.y = y; body.z = z;
+    body.vx = 0; body.vy = 0; body.vz = 0;
+    body.onGround = false;
   }
 
-  placeAt(x, y, z) {
-    this.pos.set(x, y, z);
-    this.vel.set(0, 0, 0);
-    this.onGround = false;
+  function solid(x, y, z) { return world.solid(Math.floor(x), Math.floor(y), Math.floor(z)); }
+
+  function collides(px, py, pz) {
+    const x0 = Math.floor(px), x1 = Math.floor(px + w - 1e-4);
+    const y0 = Math.floor(py), y1 = Math.floor(py + h - 1e-4);
+    const z0 = Math.floor(pz), z1 = Math.floor(pz + w - 1e-4);
+    for (let yy = y0; yy <= y1; yy++)
+      for (let zz = z0; zz <= z1; zz++)
+        for (let xx = x0; xx <= x1; xx++)
+          if (solid(xx, yy, zz)) return true;
+    return false;
   }
 
-  /** The collision box, hung from the contact edge in the current gravity. */
-  bounds() {
-    const low = this.gravityDir > 0 ? this.pos.y : this.pos.y - PLAYER.height;
-    return {
-      minX: this.pos.x - HALF,
-      maxX: this.pos.x + HALF,
-      minY: low,
-      maxY: low + PLAYER.height,
-      minZ: this.pos.z - HALF,
-      maxZ: this.pos.z + HALF,
-    };
-  }
-
-  centre() {
-    return new THREE.Vector3(this.pos.x, this.pos.y + this.gravityDir * MID, this.pos.z);
-  }
-
-  eye() {
-    return new THREE.Vector3(this.pos.x, this.pos.y + this.gravityDir * PLAYER.eye, this.pos.z);
-  }
-
-  look() {
-    const flat = Math.cos(this.pitch);
-    return new THREE.Vector3(
-      Math.sin(this.yaw) * flat,
-      Math.sin(this.pitch),
-      Math.cos(this.yaw) * flat,
-    ).normalize();
-  }
-
-  /** Advance one fixed tick. `wish` is a normalised direction on the x/z plane. */
-  step(world, dt, wish, jump) {
-    const grip = this.onGround ? 54 : 20;
-    const blend = Math.min(1, grip * dt);
-    this.vel.x += (wish.x * PLAYER.speed - this.vel.x) * blend;
-    this.vel.z += (wish.z * PLAYER.speed - this.vel.z) * blend;
-    if (Math.abs(this.vel.x) < 0.002) this.vel.x = 0;
-    if (Math.abs(this.vel.z) < 0.002) this.vel.z = 0;
-
-    if (jump && this.onGround) {
-      this.vel.y = this.gravityDir * PLAYER.jump;
-      this.onGround = false;
+  function update(dt, input, gravitySign) {
+    body.gravitySign = gravitySign;
+    const g = gravitySign * GRAVITY;
+    // horizontal movement relative to yaw
+    const sin = Math.sin(body.yaw), cos = Math.cos(body.yaw);
+    const moveX = (input.moveZ * sin + input.moveX * cos);
+    const moveZ = (input.moveZ * cos - input.moveX * sin);
+    const speed = PLAYER.speed;
+    body.vx = moveX * speed;
+    body.vz = moveZ * speed;
+    if (input.jump && body.onGround) {
+      body.vy = -gravitySign * PLAYER.jump;
+      body.onGround = false;
     }
+    body.vy += g * dt;
+    body.vy = Math.max(-40, Math.min(40, body.vy));
 
-    this.vel.y -= PLAYER.gravity * this.gravityDir * dt;
-    this.vel.y = Math.max(-PLAYER.terminal, Math.min(PLAYER.terminal, this.vel.y));
-    this.onGround = false;
-
-    this.moveAxis(world, 'x', this.vel.x * dt);
-    this.moveAxis(world, 'z', this.vel.z * dt);
-    this.moveAxis(world, 'y', this.vel.y * dt);
-
-    this.moving = Math.hypot(this.vel.x, this.vel.z) > 0.6;
-    if (this.moving && this.onGround) this.walkPhase += dt * 9;
-  }
-
-  /** Slide along one axis, then push the box back out of any rock it entered. */
-  moveAxis(world, axis, delta) {
-    if (delta === 0) return;
-
-    if (axis === 'x') this.pos.x += delta;
-    else if (axis === 'z') this.pos.z += delta;
-    else this.pos.y += delta;
-
-    const box = this.bounds();
-    const x0 = Math.floor(box.minX + SKIN);
-    const x1 = Math.floor(box.maxX - SKIN);
-    const y0 = Math.floor(box.minY + SKIN);
-    const y1 = Math.floor(box.maxY - SKIN);
-    const z0 = Math.floor(box.minZ + SKIN);
-    const z1 = Math.floor(box.maxZ - SKIN);
-
-    for (let x = x0; x <= x1; x += 1) {
-      for (let y = y0; y <= y1; y += 1) {
-        for (let z = z0; z <= z1; z += 1) {
-          if (!world.isSolid(x, y, z)) continue;
-
-          if (axis === 'x') {
-            this.pos.x = delta > 0
-              ? Math.min(this.pos.x, x - HALF - SKIN)
-              : Math.max(this.pos.x, x + 1 + HALF + SKIN);
-            this.vel.x = 0;
-          } else if (axis === 'z') {
-            this.pos.z = delta > 0
-              ? Math.min(this.pos.z, z - HALF - SKIN)
-              : Math.max(this.pos.z, z + 1 + HALF + SKIN);
-            this.vel.z = 0;
-          } else if (delta > 0) {
-            this.pos.y = this.gravityDir > 0
-              ? Math.min(this.pos.y, y - PLAYER.height - SKIN)
-              : Math.min(this.pos.y, y - SKIN);
-            this.vel.y = 0;
-            if (this.gravityDir < 0) this.onGround = true;
-          } else {
-            this.pos.y = this.gravityDir > 0
-              ? Math.max(this.pos.y, y + 1 + SKIN)
-              : Math.max(this.pos.y, y + 1 + PLAYER.height + SKIN);
-            this.vel.y = 0;
-            if (this.gravityDir > 0) this.onGround = true;
-          }
-        }
+    // X
+    let nx = body.x + body.vx * dt;
+    if (collides(nx, body.y, body.z)) { body.vx = 0; } else body.x = nx;
+    // Z
+    let nz = body.z + body.vz * dt;
+    if (collides(body.x, body.y, nz)) { body.vz = 0; } else body.z = nz;
+    // Y
+    let ny = body.y + body.vy * dt;
+    body.onGround = false;
+    if (collides(body.x, ny, body.z)) {
+      if (gravitySign > 0) {
+        if (body.vy > 0) { body.y = Math.floor(ny + h) - h - 0.001; body.onGround = true; }
+        else body.y = Math.ceil(ny);
+      } else {
+        if (body.vy < 0) { body.y = Math.ceil(ny); body.onGround = true; }
+        else body.y = Math.floor(ny + h) - h - 0.001;
       }
+      body.vy = 0;
+    } else {
+      body.y = ny;
     }
+    // fell off world
+    if (body.y < -5 || body.y > WORLD.h + 5) return true;
+    return false;
   }
 
-  /** Turn the body over about its middle when gravity changes sign. */
-  flip() {
-    this.pos.y += this.gravityDir * PLAYER.height;
-    this.gravityDir = -this.gravityDir;
-    this.vel.y = this.gravityDir * 1.2;
-    this.onGround = false;
+  function reaches(x, y, z) {
+    const mx = body.x + w / 2, my = body.y + h / 2, mz = body.z + w / 2;
+    return Math.hypot(x + 0.5 - mx, y + 0.5 - my, z + 0.5 - mz) <= PLAYER.reach;
   }
 
-  /** Whether a block placed in this cell would land inside the body. */
-  overlapsCell(x, y, z) {
-    const b = this.bounds();
-    return b.maxX > x && b.minX < x + 1
-      && b.maxY > y && b.minY < y + 1
-      && b.maxZ > z && b.minZ < z + 1;
+  function overlaps(x, y, z) {
+    return x + 1 > body.x && x < body.x + w && y + 1 > body.y && y < body.y + h && z + 1 > body.z && z < body.z + w;
   }
+
+  return { body, spawn, update, reaches, overlaps };
 }
