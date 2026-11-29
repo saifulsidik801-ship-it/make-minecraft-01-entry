@@ -1,68 +1,148 @@
-import { BLOCKS, HOTBAR, MODE_TITLE, MODE_PAUSED, MODE_LOST, MODE_WON } from './config.js';
+// The flat layer above the canvas: petal tally, spirit, the hotbar and the overlays. Real DOM, so
+// the text stays sharp at any size.
+
+import { HOTBAR, START_STOCK, TITLE } from './config.js';
+import { defOf, idOf } from './blocks.js';
+
+const swatchCss = (n) => `#${n.toString(16).padStart(6, '0')}`;
+const INTRO = 'Carry nine petals to the pagoda bell.';
 
 export function createHud() {
-  const root = document.createElement('div');
-  root.style.cssText = 'position:fixed;inset:0;pointer-events:none;font-family:system-ui,sans-serif;color:#fff;';
-  document.body.appendChild(root);
+  const byId = (id) => document.getElementById(id);
+  const els = {
+    petalCount: byId('petal-count'),
+    petalGoal: byId('petal-goal'),
+    goalLine: byId('goal-line'),
+    score: byId('score'),
+    placed: byId('placed'),
+    healthFill: byId('health-fill'),
+    healthLabel: byId('health-label'),
+    hotbar: byId('hotbar'),
+    banner: byId('banner'),
+    overlay: byId('overlay'),
+    overlayTitle: byId('overlay-title'),
+    overlayTagline: byId('overlay-tagline'),
+    overlayKeys: byId('overlay-keys'),
+    overlayButton: byId('overlay-button'),
+    overlayMeta: byId('overlay-meta'),
+    body: document.body,
+  };
 
-  const cross = document.createElement('div');
-  cross.style.cssText = 'position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border:2px solid #fff;border-radius:2px;box-shadow:0 0 4px #000;';
-  root.appendChild(cross);
+  const slots = HOTBAR.map((name, index) => {
+    const id = idOf(name);
+    const def = defOf(id);
+    const cell = document.createElement('div');
+    cell.className = 'slot';
+    cell.dataset.index = String(index + 1);
 
-  const info = document.createElement('div');
-  info.style.cssText = 'position:absolute;left:12px;top:12px;background:rgba(0,0,0,0.45);padding:8px 12px;border-radius:6px;font-size:14px;line-height:1.5;';
-  root.appendChild(info);
+    const tint = document.createElement('div');
+    tint.className = 'swatch';
+    tint.style.background = swatchCss(def.color);
 
-  const msg = document.createElement('div');
-  msg.style.cssText = 'position:absolute;left:50%;top:18%;transform:translateX(-50%);font-size:20px;font-weight:700;text-shadow:0 2px 6px #000;';
-  root.appendChild(msg);
+    const caption = document.createElement('div');
+    caption.className = 'label';
+    caption.textContent = def.label || def.name;
 
-  const hotbar = document.createElement('div');
-  hotbar.style.cssText = 'position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:6px;';
-  root.appendChild(hotbar);
-  const slots = HOTBAR.map((id, i) => {
-    const el = document.createElement('div');
-    el.style.cssText = 'width:58px;height:58px;background:rgba(0,0,0,0.55);border:2px solid #555;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:center;';
-    const sw = document.createElement('div');
-    sw.style.cssText = `width:28px;height:28px;background:#${BLOCKS[id].color.toString(16).padStart(6,'0')};border:1px solid #000;`;
-    el.appendChild(sw);
-    const num = document.createElement('div');
-    num.textContent = i + 1;
-    num.style.cssText = 'font-size:11px;margin-top:2px;';
-    el.appendChild(num);
-    hotbar.appendChild(el);
-    return el;
+    const count = document.createElement('div');
+    count.className = 'count';
+    count.textContent = String(START_STOCK);
+
+    cell.append(tint, caption, count);
+    els.hotbar.appendChild(cell);
+    return { cell, count, id };
   });
 
-  const overlay = document.createElement('div');
-  overlay.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,0.55);text-align:center;padding:20px;';
-  root.appendChild(overlay);
+  let bannerClock = 0;
+
+  const vitalityTint = (hp) => {
+    if (hp > 55) return 'linear-gradient(90deg, #d46686, #f2b9c9)';
+    if (hp > 25) return 'linear-gradient(90deg, #b64a63, #e290a6)';
+    return 'linear-gradient(90deg, #8f2f45, #cf6a80)';
+  };
 
   return {
-    update(game, gravitySign) {
-      const { run, player } = game;
-      const b = player.body;
-      info.innerHTML = `Pos ${b.x.toFixed(1)}, ${b.y.toFixed(1)}, ${b.z.toFixed(1)}<br>Gravity ${gravitySign > 0 ? 'Down' : 'Up'}<br>Score ${run.score || 0}<br>F flip gravity, LMB break, RMB place, 1-5 select`;
-      msg.textContent = run.message || '';
-      slots.forEach((el, i) => {
-        el.style.borderColor = (i === run.slot) ? '#fff' : '#555';
-      });
-      // overlay screens
-      if (run.mode === MODE_TITLE) {
-        overlay.style.display = 'flex';
-        overlay.innerHTML = `<h1 style="font-size:56px;margin:0;">Sakura Hollow</h1><p style="font-size:20px;max-width:720px;">A floating sky-island village. Mine blocks, build homes, flip gravity with F. Break and place, jump, explore shrines and the pagoda.</p><p style="font-size:18px;">Press Space or click to start</p>`;
-      } else if (run.mode === MODE_PAUSED) {
-        overlay.style.display = 'flex';
-        overlay.innerHTML = `<h1>Paused</h1><p>Press P to continue</p>`;
-      } else if (run.mode === MODE_LOST) {
-        overlay.style.display = 'flex';
-        overlay.innerHTML = `<h1>Lost</h1><p>${run.message || ''}</p><p>Press Space to restart</p>`;
-      } else if (run.mode === MODE_WON) {
-        overlay.style.display = 'flex';
-        overlay.innerHTML = `<h1>You Win</h1><p>Press Space to play again</p>`;
+    els,
+    slots,
+
+    setMode(mode) {
+      els.body.dataset.mode = mode;
+    },
+
+    setSelected(index) {
+      slots.forEach((entry, i) => entry.cell.classList.toggle('on', i === index));
+    },
+
+    update(state) {
+      els.petalCount.textContent = String(state.petals);
+      els.petalGoal.textContent = `/ ${state.goal}`;
+      els.score.textContent = String(state.score);
+      els.placed.textContent = String(state.placed);
+
+      const hp = Math.max(0, Math.round(state.health));
+      els.healthFill.style.width = `${hp}%`;
+      els.healthFill.style.background = vitalityTint(hp);
+      els.healthLabel.textContent = `${hp} / 100`;
+
+      if (state.petals >= state.goal) {
+        els.goalLine.textContent = 'The bell is ringing — climb the last steps.';
+      } else if (state.petals === 0) {
+        els.goalLine.textContent = INTRO;
       } else {
-        overlay.style.display = 'none';
+        els.goalLine.textContent = `${state.goal - state.petals} petals still adrift.`;
       }
+
+      for (let i = 0; i < slots.length; i += 1) {
+        const entry = slots[i];
+        const left = state.inventory.get(entry.id) ?? 0;
+        entry.count.textContent = String(left);
+        entry.cell.style.opacity = left > 0 ? '1' : '0.42';
+        entry.cell.classList.toggle('on', i === state.slot);
+      }
+    },
+
+    banner(text, seconds = 1.8) {
+      els.banner.textContent = text;
+      els.banner.classList.add('show');
+      bannerClock = seconds;
+    },
+
+    tick(dt) {
+      if (bannerClock <= 0) return;
+      bannerClock -= dt;
+      if (bannerClock <= 0) els.banner.classList.remove('show');
+    },
+
+    showOverlay(kind, info = {}) {
+      els.overlay.hidden = false;
+      els.body.dataset.mode = kind;
+
+      if (kind === 'title') {
+        els.overlayTitle.textContent = TITLE;
+        els.overlayTitle.classList.remove('end');
+        els.overlayTagline.innerHTML = info.tagline
+          ?? 'A floating shrine island of red pagodas, stepped green hills and cherry blossom. <em>Turn gravity over</em>, walk beneath the cliffs, and carry nine petals back to the bell.';
+        els.overlayKeys.hidden = false;
+        els.overlayButton.textContent = 'Climb the path';
+        els.overlayMeta.textContent = 'Nine petals · the clouds are not a floor';
+        return;
+      }
+
+      if (kind === 'won') {
+        els.overlayTitle.textContent = 'The Bell Answers';
+        els.overlayTitle.classList.add('end');
+        els.overlayTagline.innerHTML = 'One last petal settles on the bell, and the whole hollow rings. Sakura Hollow lets you go.';
+      } else {
+        els.overlayTitle.textContent = 'Lost in the Clouds';
+        els.overlayTitle.classList.add('end');
+        els.overlayTagline.innerHTML = info.reason ?? 'The wind took you under the cloud sea.';
+      }
+      els.overlayKeys.hidden = true;
+      els.overlayButton.textContent = 'Return to the path';
+      els.overlayMeta.textContent = info.summary ?? '';
+    },
+
+    hideOverlay() {
+      els.overlay.hidden = true;
     },
   };
 }
