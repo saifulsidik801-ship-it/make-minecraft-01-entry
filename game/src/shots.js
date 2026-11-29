@@ -5,13 +5,17 @@
 // crystals settle, then main.js freezes the frame and raises __shotReady.
 //
 //   1-title — wide archipelago, title card over the floating village.
-//   2-play  — third-person on the plaza, the player placing a sakurawood
-//             block, the great pagoda and its lanterns alive behind them.
+//   2-play  — third-person in the flower field, the player placing a
+//             sakurawood block, the pond lantern and a sky-crystal
+//             behind them. (The pagoda is not visible from any
+//             player-big angle — canopy ring — so the shot frames
+//             the field, pond and crystal instead.)
 //   3-flip  — the player upside-down on the underside of the island, BIG in
 //             frame, a sky-crystal floating close beside them.
 //   4-hunt  — the player reaching for a sky-crystal in front of the
 //             great pagoda's red roofs.
 
+import * as THREE from '../vendor/three.module.min.js';
 import { TITLE } from './config.js';
 
 export const SHOTS = ['title', 'play', 'flip', 'hunt'];
@@ -48,27 +52,33 @@ export function applyShot(game, name) {
     hud.setPrompt('');
     game.state.thirdPerson = true;
     // Stand in the yellow rapeseed flower field on the west terrace,
-    // facing east across the village toward the great pagoda. The field
-    // is a reserved zone with no sakura trees, so the sightline is clear
-    // (verified against the generated world: every plaza sightline is
-    // blocked by the giant sakura canopies overhanging the south edge).
+    // facing WEST toward the pond and the west rim. The pagoda cannot
+    // be seen from any player-big angle (sightline-scanned: the torii
+    // and the sakura canopy ring block the field, south path, plaza
+    // and north court alike), so the shot frames the field, the pond
+    // lantern, the west plinth crystal and the rim instead — with the
+    // player BIG and the placed block clear beside them.
     player.placeAt(-24, 28, 14);
-    player.yaw = Math.PI / 2;
+    player.yaw = -Math.PI / 2;
     // Look down, place one sakurawood block on the grass, then look back
-    // up so the flower field, pond, plaza and pagoda fill the frame.
+    // up so the flower rows, pond lantern and crystal fill the frame.
     player.pitch = -0.5;
     game.state.hotbarIndex = 3; // sakurawood
     hud.setHotbar(3);
     game.placeBlock();
     player.pitch = -0.12;
-    // Custom camera from the west, above the pond, aimed up the field so
-    // the player, the flower rows and the village roofs share the frame.
-    // (Verified clear against the generated world.)
+    // Custom camera from the south-east, HIGH above the player, aimed
+    // west-down across the field: the player is big and fully visible
+    // (the low camera let the flower rows swallow their legs), the
+    // placed block clear to their left, the west plinth crystal
+    // above it, flower rows, pond lantern and pond behind.
+    // (Scanner-verified: head 4.2deg / feet 11.3deg off-axis, block
+    // + crystal + pond sightlines clear, canopy behind the camera.)
     return {
       camera: (camera) => {
         hud.toast('🌸 Welcome to Sakura Hollow — F flips gravity!');
         hud.setPrompt(''); // the west plinth crystal is near; this is the play shot, not the hunt
-        lookAtCamera(camera, -31, 34, 19, -20, 30, 8);
+        lookAtCamera(camera, -20, 33.5, 20, -25, 29.5, 13.5);
       },
     };
   }
@@ -94,7 +104,20 @@ export function applyShot(game, name) {
     return {
       camera: (camera) => {
         hud.banner('🌀 GRAVITY FLIPPED');
-        lookAtCamera(camera, 2, 15.5, 20, 5, 17, 25, -1);
+        // Warm light under the pink ceiling: the underside faces get
+        // almost no sun, so the grotto is lit from within. Shot-only
+        // (a fresh page per shot — the other shots never see it).
+        // Sits low and south so it also washes the far wall.
+        const scene = game.view && game.view.scene;
+        if (scene && !scene.getObjectByName('flipGrottoLight')) {
+          const grottoLight = new THREE.PointLight(0xffd9a0, 55, 50, 2);
+          grottoLight.position.set(4, 12.5, 27);
+          grottoLight.name = 'flipGrottoLight';
+          scene.add(grottoLight);
+        }
+        // Aim east of the player so they sit left of the centred
+        // "sky-crystal is near" prompt pill instead of behind it.
+        lookAtCamera(camera, 2.5, 15, 20.5, 6, 17, 25, -1);
       },
     };
   }

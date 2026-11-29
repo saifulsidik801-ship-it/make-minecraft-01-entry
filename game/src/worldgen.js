@@ -106,25 +106,68 @@ function carveUnderShelf(world) {
   for (let x = -14; x <= 14; x++) {
     for (let z = 11; z <= 32; z++) {
       for (let y = 8; y <= 17; y++) world.set(x, y, z, AIR, 1);
-      world.set(x, 18, z, idOf('cliff'), -1);
+      // Pink blossom ceiling, not bare grey cliff: the underside is a
+      // sakura grotto roof (blossom / leaves / gold glints). Only the
+      // downward cap face is ever seen, from inside the shelf.
+      const cr = grain(x, z, 11);
+      world.set(x, 18, z, cr < 0.2 ? idOf('blossom') : cr < 0.27 ? idOf('gold') : idOf('sakuraleaves'), -1);
     }
   }
   for (let y = 8; y <= 18; y++) {
     for (let z = 11; z <= 32; z++) {
-      world.set(-15, y, z, idOf('stone'), 1);
-      world.set(15, y, z, idOf('stone'), 1);
+      // East/west walls read as a lit hall (plaster + vermillion
+      // pillars) where they are buried in the island (z <= 30); the
+      // rim courses stay stone so the outer cliff face is unchanged.
+      const side = z <= 30 ? (z % 7 === 0 ? idOf('vermillion') : idOf('plaster')) : idOf('stone');
+      world.set(-15, y, z, side, 1);
+      world.set(15, y, z, side, 1);
     }
     for (let x = -14; x <= 14; x++) {
       world.set(x, y, 10, idOf('stone'), 1);
       world.set(x, y, 33, idOf('stone'), 1);
     }
   }
-  for (let x = -12; x <= 12; x += 4) {
-    for (let z = 13; z <= 30; z += 5) {
-      if (grain(x, z, 5) > 0.5) {
+  // Dense hanging lantern garden under the pink ceiling: lanterns,
+  // leaf chains, blossom clusters and gold glints, so the flipped
+  // view is a lit grotto, never bare stone. Keep a clear pocket
+  // around the staged flip player (4,24) and the camera sightline
+  // (x 2..6, z 20..26) so the player and the crystal stay visible.
+  for (let x = -13; x <= 13; x += 2) {
+    for (let z = 12; z <= 31; z += 2) {
+      if (x >= 2 && x <= 6 && z >= 20 && z <= 26) continue;
+      const g = grain(x, z, 5);
+      if (g < 0.3) {
         world.set(x, 17, z, idOf('lantern'), -1);
         world.set(x, 16, z, idOf('sakuraleaves'), -1);
+      } else if (g < 0.62) {
+        world.set(x, 17, z, idOf('sakuraleaves'), -1);
+        world.set(x, 16, z, idOf('sakuraleaves'), -1);
+        if (grain(x, z, 6) > 0.5) world.set(x, 15, z, idOf('blossom'), -1);
+      } else if (g < 0.82) {
+        world.set(x, 17, z, idOf('blossom'), -1);
+        world.set(x, 16, z, idOf('sakuraleaves'), -1);
+      } else {
+        world.set(x, 17, z, idOf('gold'), -1);
+        world.set(x, 16, z, idOf('blossom'), -1);
       }
+    }
+  }
+  // Lanterns along the south wall's inner face (z=32) light the stone.
+  for (let x = -12; x <= 12; x += 3) {
+    if (x >= 2 && x <= 6) continue;
+    world.set(x, 17, 32, idOf('lantern'), -1);
+    world.set(x, 16, 32, idOf('sakuraleaves'), -1);
+  }
+  // Blossom hedge across the whole south wall face (y10-17, z=32):
+  // the far wall reads as dense pink, not bare stone, in the flipped
+  // frame's top band. Varied blossom / leaves / lanterns so it is a
+  // hedge, not a flat slab. (Inside the shelf only — the stone wall
+  // behind it is untouched, so the island's outer cliff face does not
+  // change.)
+  for (let x = -14; x <= 14; x++) {
+    for (let y = 10; y <= 17; y++) {
+      const g = grain(x, y, 21);
+      world.set(x, y, 32, g < 0.55 ? idOf('blossom') : g < 0.8 ? idOf('sakuraleaves') : idOf('lantern'), -1);
     }
   }
 }
