@@ -1,8 +1,8 @@
 # Sakura Hollow
 
-[![make.fun competition](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/c/make-minecraft-01)
-[![make.fun rank](https://make.fun/badge/make-minecraft-01/saifulsidik801-ship-it/make-minecraft-01-entry/rank.svg)](https://make.fun/c/make-minecraft-01)
-[![make.fun reward](https://make.fun/badge/make-minecraft-01/saifulsidik801-ship-it/make-minecraft-01-entry/reward.svg)](https://make.fun/c/make-minecraft-01)
+[![Make Minecraft](https://make.fun/badge/make-minecraft-01.svg)](https://make.fun/bounty/make-minecraft-01)
+[![Rank](https://make.fun/badge/make-minecraft-01/saifulsidik801-ship-it/make-minecraft-01-entry/rank.svg)](https://make.fun/bounty/make-minecraft-01)
+[![Reward](https://make.fun/badge/make-minecraft-01/saifulsidik801-ship-it/make-minecraft-01-entry/reward.svg)](https://make.fun/bounty/make-minecraft-01)
 
 A shrine island floats in a spring sky: a five-tier red pagoda on the high court, smaller pagodas and
 shrines on the terraces, cherry trees in full bloom, stepped green hills, a yellow rapeseed field, stone
