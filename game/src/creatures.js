@@ -1,86 +1,94 @@
 import * as THREE from 'three';
-import { CONFIG } from './config.js';
+import { makeRng } from './random.js';
 
-export function createCreatures(scene, world) {
-  const group = new THREE.Group();
-  scene.add(group);
-  const items = [];
-
-  // koi fish in pond (cx+20, cz-2) water at y~12
-  const pondX = 68, pondZ = 46, pondY = 12.2;
-  const koiCount = 7;
-  for (let i = 0; i < koiCount; i++) {
+export class Creatures {
+  constructor(scene, world, gen, seed) {
+    this.scene = scene;
+    this.world = world;
+    this.gen = gen;
+    this.rng = makeRng(seed + 7);
+    this.list = [];
+    // foxes/villagers on top
+    for (let i = 0; i < 6; i++) {
+      const x = gen.spawn.x + (this.rng.random() * 12 - 6);
+      const z = gen.spawn.z + (this.rng.random() * 12 - 6);
+      const y = this.groundY(x, z) + 1;
+      const mesh = this.makeFox(this.rng.random() < 0.5 ? 0xff7043 : 0x8d6e63);
+      mesh.position.set(x, y, z);
+      scene.add(mesh);
+      this.list.push({ type: 'land', mesh, pos: mesh.position, vel: new THREE.Vector3(), timer: this.rng.random() * 2, dir: new THREE.Vector3() });
+    }
+    // koi in pond
+    const pc = gen.pondCenter;
+    for (let i = 0; i < 5; i++) {
+      const mesh = this.makeKoi(i % 2 === 0 ? 0xff7043 : 0xffffff);
+      const x = pc.x + (this.rng.random() * 4 - 2);
+      const z = pc.z + (this.rng.random() * 4 - 2);
+      mesh.position.set(x, 29.5, z);
+      scene.add(mesh);
+      this.list.push({ type: 'koi', mesh, pos: mesh.position, angle: this.rng.random() * Math.PI * 2, speed: 0.6 + this.rng.random() * 0.4, radius: 2 + this.rng.random() * 1.5, center: new THREE.Vector3(pc.x, 29.5, pc.z) });
+    }
+  }
+  groundY(x, z) {
+    const ix = Math.floor(x), iz = Math.floor(z);
+    for (let y = this.world.height - 1; y >= 0; y--) {
+      if (this.world.get(ix, y, iz) !== 0 && this.world.get(ix, y, iz) !== 13) return y;
+    }
+    return 33;
+  }
+  makeFox(color) {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.18), new THREE.MeshLambertMaterial({ color: i % 2 === 0 ? 0xff8a5c : 0xffffff }));
+    const mat = new THREE.MeshStandardMaterial({ color });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.4), mat);
+    body.position.y = 0.3;
     g.add(body);
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.1, 0.12), new THREE.MeshLambertMaterial({ color: 0xff8a5c }));
-    tail.position.set(-0.32, 0, 0);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.3), mat);
+    head.position.set(0.4, 0.5, 0);
+    g.add(head);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.15, 0.15), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+    tail.position.set(-0.5, 0.4, 0);
     g.add(tail);
-    const phase = (i / koiCount) * Math.PI * 2;
-    const radius = 1.2 + (i % 3) * 0.3;
-    g.position.set(pondX + Math.cos(phase) * radius, pondY, pondZ + Math.sin(phase) * radius);
-    group.add(g);
-    items.push({ type: 'koi', mesh: g, phase, radius, speed: 0.6 + Math.random() * 0.4, tail });
+    g.castShadow = true;
+    return g;
   }
-
-  // birds around pagoda (pgx=48, pgz=34)
-  const pgx = 48, pgz = 34;
-  const birdCount = 8;
-  for (let i = 0; i < birdCount; i++) {
+  makeKoi(color) {
     const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.12, 0.12), new THREE.MeshLambertMaterial({ color: 0xffffff }));
+    const mat = new THREE.MeshStandardMaterial({ color });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.15), mat);
     g.add(body);
-    const wing = new THREE.Mesh(new THREE.PlaneGeometry(0.35, 0.12), new THREE.MeshBasicMaterial({ color: 0xffb6d0, side: THREE.DoubleSide }));
-    wing.position.set(0, 0.05, 0);
-    g.add(wing);
-    const phase = (i / birdCount) * Math.PI * 2;
-    const radius = 5 + (i % 3);
-    const height = 22 + (i % 4) * 2;
-    g.position.set(pgx + Math.cos(phase) * radius, height, pgz + Math.sin(phase) * radius);
-    group.add(g);
-    items.push({ type: 'bird', mesh: g, phase, radius, speed: 0.35 + Math.random() * 0.2, height, wing });
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.12), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+    tail.position.x = -0.35;
+    g.add(tail);
+    return g;
   }
-
-  // butterflies over flower field (cx-22..-16, cz-4..8)
-  const bfCount = 14;
-  for (let i = 0; i < bfCount; i++) {
-    const g = new THREE.Group();
-    const q = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.18), new THREE.MeshBasicMaterial({ color: 0xff8fb8, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
-    g.add(q);
-    const x = 26 + Math.random() * 10;
-    const z = 44 + Math.random() * 12;
-    const y = 14 + Math.random() * 3;
-    g.position.set(x, y, z);
-    group.add(g);
-    items.push({ type: 'bf', mesh: g, baseX: x, baseZ: z, baseY: y, phase: Math.random() * Math.PI * 2, speed: 1.2 + Math.random() * 1.5 });
-  }
-
-  function update(dt) {
-    const t = performance.now() * 0.001;
-    for (const it of items) {
-      if (it.type === 'koi') {
-        it.phase += it.speed * dt * 0.6;
-        it.mesh.position.x = pondX + Math.cos(it.phase) * it.radius;
-        it.mesh.position.z = pondZ + Math.sin(it.phase) * it.radius;
-        it.mesh.position.y = pondY + Math.sin(t * 2 + it.phase) * 0.05;
-        it.mesh.rotation.y = -it.phase + Math.PI / 2;
-        if (it.tail) it.tail.rotation.y = Math.sin(t * 6 + it.phase) * 0.4;
-      } else if (it.type === 'bird') {
-        it.phase += it.speed * dt;
-        it.mesh.position.x = pgx + Math.cos(it.phase) * it.radius;
-        it.mesh.position.z = pgz + Math.sin(it.phase) * it.radius;
-        it.mesh.position.y = it.height + Math.sin(t * 1.3 + it.phase) * 1.5;
-        it.mesh.rotation.y = -it.phase + Math.PI / 2;
-        if (it.wing) it.wing.rotation.z = Math.sin(t * 8 + it.phase) * 0.5;
-      } else if (it.type === 'bf') {
-        it.phase += it.speed * dt;
-        it.mesh.position.x = it.baseX + Math.sin(it.phase) * 1.2;
-        it.mesh.position.z = it.baseZ + Math.cos(it.phase * 0.8) * 1.2;
-        it.mesh.position.y = it.baseY + Math.sin(it.phase * 1.5) * 0.6;
-        it.mesh.rotation.y = it.phase;
+  update(dt) {
+    for (const c of this.list) {
+      if (c.type === 'land') {
+        c.timer -= dt;
+        if (c.timer <= 0) {
+          c.timer = 1.5 + this.rng.random() * 2.5;
+          const a = this.rng.random() * Math.PI * 2;
+          c.dir.set(Math.cos(a), 0, Math.sin(a));
+          c.mesh.rotation.y = a;
+        }
+        const speed = 1.2;
+        c.pos.x += c.dir.x * speed * dt;
+        c.pos.z += c.dir.z * speed * dt;
+        // keep on island: if out of ground, reverse
+        const gy = this.groundY(c.pos.x, c.pos.z);
+        if (gy < 20) {
+          c.dir.negate();
+          c.pos.x -= c.dir.x * speed * dt * 2;
+          c.pos.z -= c.dir.z * speed * dt * 2;
+        } else {
+          c.pos.y = gy + 1;
+        }
+      } else if (c.type === 'koi') {
+        c.angle += c.speed * dt;
+        c.pos.x = c.center.x + Math.cos(c.angle) * c.radius;
+        c.pos.z = c.center.z + Math.sin(c.angle) * c.radius;
+        c.mesh.rotation.y = c.angle + Math.PI / 2;
       }
     }
   }
-
-  return { group, items, update };
 }

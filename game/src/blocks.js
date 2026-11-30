@@ -1,38 +1,34 @@
-export const B = {
-  AIR: 0,
-  GRASS: 1,
-  DIRT: 2,
-  STONE: 3,
-  STONEBRICK: 4,
-  WOOD: 5,
-  SAKURA_WOOD: 6,
-  SAKURA_LEAVES: 7,
-  ROOF_RED: 8,
-  ROOF_DARK: 9,
-  LANTERN: 10,
-  PATH_STONE: 11,
-  SAND: 12,
-  WATER: 13,
-  FLOWER_YELLOW: 14,
-  PETAL_GLOW: 15,
-  TORII_RED: 16,
+// Block type table: id -> { name, color (hex), emissive, transparent }
+export const BLOCKS = {
+  0: { name: 'air', color: 0x000000, transparent: true },
+  1: { name: 'grass', color: 0x4caf50 },
+  2: { name: 'dirt', color: 0x8d6e63 },
+  3: { name: 'stone', color: 0x9e9e9e },
+  4: { name: 'wood', color: 0x6d4c41 },
+  5: { name: 'sakura_leaf', color: 0xff9ec7 },
+  6: { name: 'sakura_leaf2', color: 0xffb7d9 },
+  7: { name: 'bamboo', color: 0x7cb342 },
+  8: { name: 'pagoda_red', color: 0xd42b2b },
+  9: { name: 'gold', color: 0xffd54f, emissive: 0x332200 },
+  10: { name: 'stone_lantern', color: 0xbdbdbd },
+  11: { name: 'flower_pink', color: 0xff80ab },
+  12: { name: 'flower_white', color: 0xfff8e1 },
+  13: { name: 'water', color: 0x26c6da, transparent: true },
+  14: { name: 'crystal', color: 0xb388ff, emissive: 0x442266 },
+  15: { name: 'roof_tile', color: 0x8e2a2a },
+  16: { name: 'path', color: 0xcfd8dc },
+  17: { name: 'lantern', color: 0xffb74d, emissive: 0x663300 },
+  18: { name: 'glow_petal', color: 0xff80ab, emissive: 0x882244 },
 };
 
-export const BLOCK_DEFS = {
-  [B.GRASS]: { name: 'grass', color: 0x5fa34a, top: 0x5fa34a, side: 0x7a5a3a, solid: true, breakable: true },
-  [B.DIRT]: { name: 'dirt', color: 0x7a5a3a, top: 0x7a5a3a, side: 0x7a5a3a, solid: true, breakable: true },
-  [B.STONE]: { name: 'stone', color: 0x8a8a8a, top: 0x8a8a8a, side: 0x8a8a8a, solid: true, breakable: true },
-  [B.STONEBRICK]: { name: 'stonebrick', color: 0xb0a898, top: 0xb0a898, side: 0xb0a898, solid: true, breakable: true },
-  [B.WOOD]: { name: 'wood', color: 0x8b5a3c, top: 0x9b6a4c, side: 0x8b5a3c, solid: true, breakable: true },
-  [B.SAKURA_WOOD]: { name: 'sakuraWood', color: 0x9c6b5a, top: 0xac7b6a, side: 0x9c6b5a, solid: true, breakable: true },
-  [B.SAKURA_LEAVES]: { name: 'sakuraLeaves', color: 0xf4a7c0, top: 0xf4a7c0, side: 0xf4a7c0, solid: true, breakable: true },
-  [B.ROOF_RED]: { name: 'roofRed', color: 0x8b2a2a, top: 0x9b3a3a, side: 0x8b2a2a, solid: true, breakable: true },
-  [B.ROOF_DARK]: { name: 'roofDark', color: 0x2a2020, top: 0x2a2020, side: 0x2a2020, solid: true, breakable: true },
-  [B.LANTERN]: { name: 'lantern', color: 0xffd27a, top: 0xffd27a, side: 0xffd27a, solid: true, breakable: true, glow: true },
-  [B.PATH_STONE]: { name: 'pathStone', color: 0xa89880, top: 0xa89880, side: 0xa89880, solid: true, breakable: true },
-  [B.SAND]: { name: 'sand', color: 0xe8d4a0, top: 0xe8d4a0, side: 0xe8d4a0, solid: true, breakable: true },
-  [B.WATER]: { name: 'water', color: 0x4a90d9, top: 0x4a90d9, side: 0x4a90d9, solid: false, breakable: false, translucent: true },
-  [B.FLOWER_YELLOW]: { name: 'flowerYellow', color: 0xf2d04a, top: 0xf2d04a, side: 0xf2d04a, solid: false, breakable: true },
-  [B.PETAL_GLOW]: { name: 'petalGlow', color: 0xff6fa8, top: 0xff6fa8, side: 0xff6fa8, solid: false, breakable: true, glow: true },
-  [B.TORII_RED]: { name: 'toriiRed', color: 0xc03030, top: 0xc03030, side: 0xc03030, solid: true, breakable: true },
-};
+export function blockInfo(id) {
+  return BLOCKS[id] || BLOCKS[0];
+}
+
+export function isSolid(id) {
+  return id !== 0 && id !== 13;
+}
+
+export function isTransparent(id) {
+  return id === 0 || id === 13 || id === 5 || id === 6 || id === 11 || id === 12;
+}
