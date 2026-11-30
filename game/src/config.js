@@ -1,11 +1,21 @@
-export const STEP = 1 / 60; // fixed simulation step (seconds)
-export const DEFAULT_SEED = 20261128;
-export const REACH = 6.0;
-export const GOAL_PETALS = 9;
-export const CLOUD_SEA_Y = -22;
-export const VOID_Y = 190;
-export const PLAYER = { width: 0.62, height: 1.78, eye: 1.56, speed: 6.15, jump: 8.8, gravity: 27, terminal: 44 };
-export const START_STOCK = 18;
-export const TITLE = 'Sakura Hollow';
-export const HOTBAR = ['grass', 'stone', 'path', 'sakurawood', 'sakuraleaves', 'lantern', 'roof'];
-export const VIEW = { fov: 61, near: 0.08, far: 2600, thirdDistance: 9.0, thirdHeight: 2.4 };
+export const SEED = 7;
+
+export const CONFIG = Object.freeze({
+  worldSize: { x: 96, y: 48, z: 96 },
+  blockSize: 1,
+  seed: SEED,
+  gravity: 22,
+  jumpSpeed: 9,
+  walkSpeed: 6,
+  flipKeys: ['KeyF', 'KeyG'],
+  breakKey: 'mouse-left',
+  placeKey: 'mouse-right',
+  restartKey: 'KeyR',
+  petalGoal: 9,
+  dayLength: 300,
+  renderDistance: 64,
+  fogNear: 40,
+  fogFar: 90,
+  fogColor: 0xa8d4f0,
+  chunkSize: 16,
+});

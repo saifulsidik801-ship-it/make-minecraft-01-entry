@@ -1,147 +1,236 @@
-import * as THREE from '../vendor/three.module.min.js';
-import { PLAYER } from './config.js';
+import * as THREE from 'three';
+import { B, BLOCK_DEFS } from './blocks.js';
+import { CONFIG } from './config.js';
 
-const HALF = PLAYER.width / 2;
-const SKIN = 1e-4;
-const MID = PLAYER.height / 2;
+const SENS = 0.0025;
 
 export class Player {
-  constructor() {
-    this.pos = new THREE.Vector3(0, 26, 0);
+  constructor(world, view, config) {
+    this.world = world;
+    this.view = view;
+    this.config = config || CONFIG;
+    this.pos = new THREE.Vector3(48, 16, 48);
     this.vel = new THREE.Vector3(0, 0, 0);
-    this.gravityDir = 1;
-    this.onGround = false;
     this.yaw = 0;
     this.pitch = 0;
-    this.walkPhase = 0;
-    this.moving = false;
+    this.onGround = false;
+    this.flipped = false;
+    this.gravity = this.config.gravity || 22;
+    this.game = null;
+    this.spawn = new THREE.Vector3(48, 16, 48);
+    this.keys = {};
+    this.mouseLocked = false;
+    this._bindInput();
+    this.respawn();
   }
-  placeAt(x, y, z) {
-    this.pos.set(x, y, z);
+
+  _bindInput() {
+    document.addEventListener('keydown', (e) => {
+      this.keys[e.code] = true;
+      if (e.code === 'KeyF' || e.code === 'KeyG') {
+        this.flipGravity();
+      }
+      if (e.code === (this.config.restartKey || 'KeyR')) {
+        if (this.game) this.game.restart();
+      }
+    });
+    document.addEventListener('keyup', (e) => { this.keys[e.code] = false; });
+    document.addEventListener('mousemove', (e) => {
+      if (!this.mouseLocked) return;
+      this.yaw -= e.movementX * SENS;
+      this.pitch -= e.movementY * SENS;
+      const lim = 1.35;
+      if (this.pitch > lim) this.pitch = lim;
+      if (this.pitch < -lim) this.pitch = -lim;
+    });
+    document.addEventListener('pointerlockchange', () => {
+      this.mouseLocked = (document.pointerLockElement !== null);
+    });
+    document.addEventListener('mousedown', (e) => {
+      if (!this.mouseLocked) return;
+      if (e.button === 0) this.breakBlock();
+      if (e.button === 2) this.placeBlock();
+    });
+    document.addEventListener('contextmenu', (e) => { if (this.mouseLocked) e.preventDefault(); });
+  }
+
+  respawn() {
+    this.pos.copy(this.spawn);
     this.vel.set(0, 0, 0);
     this.onGround = false;
   }
-  bounds() {
-    const min = new THREE.Vector3(this.pos.x - HALF, 0, this.pos.z - HALF);
-    const max = new THREE.Vector3(this.pos.x + HALF, 0, this.pos.z + HALF);
-    if (this.gravityDir > 0) {
-      min.y = this.pos.y;
-      max.y = this.pos.y + PLAYER.height;
-    } else {
-      min.y = this.pos.y - PLAYER.height;
-      max.y = this.pos.y;
+
+  flipGravity() {
+    this.flipped = !this.flipped;
+    try { if (this.game && this.game.ctx && this.game.ctx.audio) this.game.ctx.audio.flip(); } catch (e) {}
+    try { this.view.camera.up.set(0, this.flipped ? -1 : 1, 0); } catch (e) {}
+  }
+
+  update(dt, input) {
+    if (input && input.keys) {
+      for (const k in input.keys) this.keys[k] = input.keys[k];
     }
-    return { minX: min.x, maxX: max.x, minY: min.y, maxY: max.y, minZ: min.z, maxZ: max.z };
-  }
-  centre() {
-    const c = this.pos.clone();
-    c.y += this.gravityDir * MID;
-    return c;
-  }
-  eye() {
-    const e = this.pos.clone();
-    e.y += this.gravityDir * PLAYER.eye;
-    return e;
-  }
-  look() {
-    const x = Math.sin(this.yaw) * Math.cos(this.pitch);
-    const y = Math.sin(this.pitch);
-    const z = Math.cos(this.yaw) * Math.cos(this.pitch);
-    return new THREE.Vector3(x, y, z).normalize();
-  }
-  step(world, dt, wish, jump) {
-    const wx = (wish && wish.x) || 0;
-    const wz = (wish && (wish.z !== undefined ? wish.z : wish.y)) || 0;
-    const grip = this.onGround ? 54 : 20;
-    const blend = Math.min(1, grip * dt);
-    const targetX = wx * PLAYER.speed;
-    const targetZ = wz * PLAYER.speed;
-    this.vel.x += (targetX - this.vel.x) * blend;
-    this.vel.z += (targetZ - this.vel.z) * blend;
-    if (Math.abs(this.vel.x) < 0.002) this.vel.x = 0;
-    if (Math.abs(this.vel.z) < 0.002) this.vel.z = 0;
-    if (jump && this.onGround) {
-      this.vel.y = this.gravityDir * PLAYER.jump;
+    const cfg = this.config;
+    const speed = cfg.walkSpeed || 6;
+    const jump = cfg.jumpSpeed || 9;
+    const g = this.flipped ? -(cfg.gravity || 22) : (cfg.gravity || 22);
+    // note: gravity down means +y? We'll treat gravity as downward acceleration on y: normal gravity pulls y down => -g
+    // redefine: accelY = flipped ? +G : -G
+    const accelY = this.flipped ? (cfg.gravity || 22) : -(cfg.gravity || 22);
+
+    // movement input
+    const forward = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const move = new THREE.Vector3(0, 0, 0);
+    if (this.keys['KeyW']) move.add(forward);
+    if (this.keys['KeyS']) move.sub(forward);
+    if (this.keys['KeyA']) move.sub(right);
+    if (this.keys['KeyD']) move.add(right);
+    if (move.lengthSq() > 0) move.normalize().multiplyScalar(speed);
+    this.vel.x = move.x;
+    this.vel.z = move.z;
+
+    // jump
+    if (this.keys['Space'] && this.onGround) {
+      this.vel.y = this.flipped ? -jump : jump;
       this.onGround = false;
+      this.keys['Space'] = false;
     }
-    this.vel.y -= PLAYER.gravity * this.gravityDir * dt;
-    if (this.vel.y > PLAYER.terminal) this.vel.y = PLAYER.terminal;
-    if (this.vel.y < -PLAYER.terminal) this.vel.y = -PLAYER.terminal;
-    this.onGround = false;
-    this.moveAxis(world, 'x', this.vel.x * dt);
-    this.moveAxis(world, 'z', this.vel.z * dt);
-    this.moveAxis(world, 'y', this.vel.y * dt);
-    const hspeed = Math.hypot(this.vel.x, this.vel.z);
-    this.moving = hspeed > 0.6;
-    if (this.moving && this.onGround) this.walkPhase += dt * 9;
+
+    // gravity
+    this.vel.y += accelY * dt;
+
+    // move per axis with collision
+    this._moveAxis('x', this.vel.x * dt);
+    this._moveAxis('y', this.vel.y * dt);
+    this._moveAxis('z', this.vel.z * dt);
+
+    // ground check
+    this.onGround = this._onGround();
+
+    // camera update
+    const cam = this.view.camera;
+    const eye = this.pos.clone().add(new THREE.Vector3(0, this.flipped ? 0.2 : 1.6, 0));
+    cam.position.copy(eye);
+    cam.up.set(0, this.flipped ? -1 : 1, 0);
+    cam.rotation.order = 'YXZ';
+    cam.rotation.y = this.yaw;
+    cam.rotation.x = this.pitch;
   }
-  moveAxis(world, axis, delta) {
-    if (axis === 'x') this.pos.x += delta;
-    else if (axis === 'y') this.pos.y += delta;
-    else if (axis === 'z') this.pos.z += delta;
 
-    const b = this.bounds();
-    let xlo, xhi, ylo, yhi, zlo, zhi;
-    if (axis === 'x') {
-      xlo = Math.floor(b.minX + SKIN);
-      xhi = Math.floor(b.maxX - SKIN);
-      ylo = Math.floor(b.minY + SKIN);
-      yhi = Math.floor(b.maxY - SKIN);
-      zlo = Math.floor(b.minZ + SKIN);
-      zhi = Math.floor(b.maxZ - SKIN);
-    } else if (axis === 'y') {
-      ylo = Math.floor(b.minY + SKIN);
-      yhi = Math.floor(b.maxY - SKIN);
-      xlo = Math.floor(b.minX + SKIN);
-      xhi = Math.floor(b.maxX - SKIN);
-      zlo = Math.floor(b.minZ + SKIN);
-      zhi = Math.floor(b.maxZ - SKIN);
-    } else {
-      zlo = Math.floor(b.minZ + SKIN);
-      zhi = Math.floor(b.maxZ - SKIN);
-      xlo = Math.floor(b.minX + SKIN);
-      xhi = Math.floor(b.maxX - SKIN);
-      ylo = Math.floor(b.minY + SKIN);
-      yhi = Math.floor(b.maxY - SKIN);
-    }
+  _half() { return { x: 0.3, y: 1.8, z: 0.3 }; }
 
-    for (let xi = xlo; xi <= xhi; xi++) {
-      for (let yi = ylo; yi <= yhi; yi++) {
-        for (let zi = zlo; zi <= zhi; zi++) {
-          if (!world.isSolid(xi, yi, zi)) continue;
-          if (axis === 'x') {
-            if (delta > 0) this.pos.x = xi - HALF - SKIN;
-            else this.pos.x = xi + 1 + HALF + SKIN;
-            this.vel.x = 0;
-          } else if (axis === 'z') {
-            if (delta > 0) this.pos.z = zi - HALF - SKIN;
-            else this.pos.z = zi + 1 + HALF + SKIN;
-            this.vel.z = 0;
-          } else {
-            if (delta > 0) {
-              this.pos.y = yi - SKIN;
-              this.vel.y = 0;
-              if (this.gravityDir < 0) this.onGround = true;
-            } else {
-              this.pos.y = yi + 1 + SKIN;
-              this.vel.y = 0;
-              if (this.gravityDir > 0) this.onGround = true;
-            }
-          }
+  _collidesAt(px, py, pz) {
+    const h = this._half();
+    const minX = Math.floor(px - h.x), maxX = Math.floor(px + h.x);
+    const minY = Math.floor(py), maxY = Math.floor(py + h.y);
+    const minZ = Math.floor(pz - h.z), maxZ = Math.floor(pz + h.z);
+    for (let x = minX; x <= maxX; x++) {
+      for (let y = minY; y <= maxY; y++) {
+        for (let z = minZ; z <= maxZ; z++) {
+          const id = this.world.get(x, y, z);
+          const def = id ? (BLOCK_DEFS[id]) : null;
+          if (def && def.solid) return true;
         }
       }
     }
+    return false;
   }
-  flip() {
-    this.pos.y += this.gravityDir * PLAYER.height;
-    this.gravityDir = -this.gravityDir;
-    this.vel.y = this.gravityDir * 1.2;
-    this.onGround = false;
+
+  _moveAxis(axis, delta) {
+    if (delta === 0) return;
+    const steps = Math.ceil(Math.abs(delta) / 0.1);
+    const step = delta / steps;
+    for (let i = 0; i < steps; i++) {
+      const next = this.pos.clone();
+      next[axis] += step;
+      if (this._collidesAt(next.x, next.y, next.z)) {
+        this.vel[axis] = 0;
+        return;
+      }
+      this.pos[axis] = next[axis];
+    }
   }
-  overlapsCell(x, y, z) {
-    const b = this.bounds();
-    return b.minX < x + 1 && b.maxX > x &&
-      b.minY < y + 1 && b.maxY > y &&
-      b.minZ < z + 1 && b.maxZ > z;
+
+  _onGround() {
+    // check just below feet
+    const probe = this.pos.clone();
+    probe.y -= 0.05;
+    const was = this._collidesAt(probe.x, probe.y, probe.z);
+    // ground exists if block below
+    const below = this.pos.clone();
+    below.y -= 0.1;
+    // check if standing on solid: test a point just below feet
+    const x = Math.floor(this.pos.x);
+    const y = Math.floor(this.pos.y - 0.01);
+    const z = Math.floor(this.pos.z);
+    const id = this.world.get(x, y, z);
+    const def = id ? BLOCK_DEFS[id] : null;
+    if (def && def.solid) return true;
+    return false;
+  }
+
+  breakBlock() {
+    const hit = this._raycast(6);
+    if (!hit) return;
+    const id = this.world.get(hit.x, hit.y, hit.z);
+    const def = id ? BLOCK_DEFS[id] : null;
+    if (!def || !def.breakable) return;
+    this.world.set(hit.x, hit.y, hit.z, 0);
+    try { this.view.rebuildAt(hit.x, hit.z); } catch (e) {}
+    try { if (this.game && this.game.ctx && this.game.ctx.audio) this.game.ctx.audio.break_(); } catch (e) {}
+    try { if (this.game && this.game.collectPetal && id === B.PETAL_GLOW) this.game.collectPetal({ x: hit.x, y: hit.y, z: hit.z }); } catch (e) {}
+  }
+
+  placeBlock() {
+    const hit = this._raycast(6);
+    if (!hit) return;
+    // adjacent air cell: previous position along ray
+    const prev = hit.prev;
+    if (!prev) return;
+    if (!this.world.inBounds(prev.x, prev.y, prev.z)) return;
+    if (this.world.get(prev.x, prev.y, prev.z) !== 0) return;
+    // not intersecting player
+    if (this._intersectsPlayer(prev.x, prev.y, prev.z)) return;
+    const placeId = B.STONE;
+    this.world.set(prev.x, prev.y, prev.z, placeId);
+    try { this.view.rebuildAt(prev.x, prev.z); } catch (e) {}
+    if (this.game) this.game.blocksPlaced = (this.game.blocksPlaced || 0) + 1;
+    try { if (this.game && this.game.ctx && this.game.ctx.audio) this.game.ctx.audio.place(); } catch (e) {}
+    try { if (this.game) this.game.hud.setScore(this.game.score()); } catch (e) {}
+  }
+
+  _intersectsPlayer(bx, by, bz) {
+    // block occupies [bx,bx+1] etc; player AABB
+    const px = this.pos.x, py = this.pos.y, pz = this.pos.z;
+    const h = this._half();
+    const overlapX = (px + h.x > bx && px - h.x < bx + 1);
+    const overlapY = (py + h.y > by && py < by + 1);
+    const overlapZ = (pz + h.z > bz && pz - h.z < bz + 1);
+    return overlapX && overlapY && overlapZ;
+  }
+
+  _raycast(maxDist) {
+    const cam = this.view.camera;
+    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    const origin = cam.position.clone();
+    const step = 0.1;
+    let prev = null;
+    for (let d = 0; d <= maxDist; d += step) {
+      const pt = origin.clone().add(dir.clone().multiplyScalar(d));
+      const x = Math.floor(pt.x), y = Math.floor(pt.y), z = Math.floor(pt.z);
+      if (!this.world.inBounds(x, y, z)) { prev = { x, y, z }; continue; }
+      const id = this.world.get(x, y, z);
+      const def = id ? BLOCK_DEFS[id] : null;
+      if (def && def.solid) {
+        return { x, y, z, prev };
+      }
+      prev = { x, y, z };
+    }
+    return null;
+  }
+
+  requestPointerLock() {
+    try { document.body.requestPointerLock(); } catch (e) {}
   }
 }

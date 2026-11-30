@@ -1,79 +1,117 @@
-// main.js — entry point for Sakura Hollow.
-// Builds the renderer, scene and camera, wires the HUD and the game, then
-// either runs the live loop or — when opened with ?shot=<name> — stages one
-// screenshot, renders a few settling frames, raises window.__shotReady and
-// STOPS. That freeze is deliberate: the render script screenshots the exact
-// frame the game settled on, with no animation racing the capture.
-
-import * as THREE from '../vendor/three.module.min.js';
-import { STEP, DEFAULT_SEED, VIEW, TITLE } from './config.js';
+import * as THREE from 'three';
+import { CONFIG } from './config.js';
+import { makeRng } from './random.js';
+import { World } from './world.js';
+import { generateWorld } from './worldgen.js';
+import { createView } from './worldView.js';
+import { createSky } from './sky.js';
+import { createCreatures } from './creatures.js';
+import { Player } from './player.js';
+import { Game } from './game.js';
 import { createHud } from './hud.js';
-import { createGame } from './game.js';
-import { applyShot, SHOTS } from './shots.js';
+import { createAudio } from './audio.js';
+import { stageShot, SHOT_NAMES } from './shots.js';
 
-document.title = `${TITLE} — a floating sakura village`;
-
-const params = new URLSearchParams(window.location.search);
+const params = new URLSearchParams(location.search);
 const shotName = params.get('shot');
-const seed = Number(params.get('seed')) || DEFAULT_SEED;
+const seed = parseInt(params.get('seed') || '7', 10) || 7;
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
-renderer.domElement.id = 'game-canvas';
-document.getElementById('app').appendChild(renderer.domElement);
+const container = document.getElementById('app');
 
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(VIEW.fov, window.innerWidth / window.innerHeight, VIEW.near, VIEW.far);
+let world, view, sky, creatures, player, hud, audio, game;
+let petals = [];
 
-const hud = createHud(document.getElementById('app'));
-const game = createGame({ scene, camera, canvas: renderer.domElement, hud, seed });
-window.__game = game;
+const input = { keys: {} };
 
-function render() {
-  renderer.render(scene, camera);
+function resetWorld() {
+  if (!world || !view) return;
+  try { world.data.fill(0); } catch (e) {}
+  const rng = makeRng(seed);
+  const gen = generateWorld(world, rng);
+  const newPetals = (gen && gen.petals) ? gen.petals : [];
+  petals.length = 0;
+  petals.push(...newPetals);
+  const CS = CONFIG.chunkSize || 16;
+  const ncx = Math.ceil(world.sx / CS);
+  const ncz = Math.ceil(world.sz / CS);
+  for (let cx = 0; cx < ncx; cx++) {
+    for (let cz = 0; cz < ncz; cz++) {
+      try { view.rebuildAt(cx * CS + 1, cz * CS + 1); } catch (e) {}
+    }
+  }
 }
 
-if (shotName && SHOTS.includes(shotName)) {
-  // ---- screenshot mode: settle, frame, freeze ----
-  const shot = applyShot(game, shotName);
-  for (let i = 0; i < 12; i++) game.update(STEP);
-  if (shot.camera) shot.camera(camera);
-  render();
-  // One extra settle pass so shadows and the crystal bob are stable.
-  for (let i = 0; i < 4; i++) game.update(STEP);
-  if (shot.camera) shot.camera(camera);
-  render();
-  window.__shot = shotName;
-  window.__shotReady = true;
-} else {
-  // ---- live mode ----
-  let last = performance.now();
-  let acc = 0;
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  });
-  const loop = (now) => {
-    requestAnimationFrame(loop);
-    let dt = (now - last) / 1000;
-    last = now;
-    if (dt > 0.25) dt = 0.25; // tab was hidden; don't simulate a landslide
-    acc += dt;
-    let steps = 0;
-    while (acc >= STEP && steps < 5) {
-      game.update(STEP);
-      acc -= STEP;
-      steps++;
+function createAll() {
+  world = new World(CONFIG.worldSize.x, CONFIG.worldSize.y, CONFIG.worldSize.z);
+  const rng = makeRng(seed);
+  const gen = generateWorld(world, rng);
+  petals = (gen && gen.petals) ? gen.petals : [];
+  view = createView(world, container);
+  sky = createSky(view.scene);
+  creatures = createCreatures(view.scene, world);
+  if (!hud) hud = createHud();
+  if (!audio) audio = createAudio();
+  player = new Player(world, view, CONFIG);
+  const ctx = { world, view, player, hud, audio, creatures, sky, petals, seed, reset: resetWorld };
+  game = new Game(ctx);
+  player.game = game;
+  game.ctx = ctx;
+  player.spawn.set(CONFIG.worldSize.x / 2, 16, CONFIG.worldSize.z / 2);
+  player.respawn();
+}
+
+createAll();
+
+document.addEventListener('click', () => {
+  if (game && game.state === 'play' && !document.pointerLockElement) {
+    try { document.body.requestPointerLock(); } catch (e) {}
+    try { audio.start(); } catch (e) {}
+  }
+});
+
+window.addEventListener('keydown', (e) => { input.keys[e.code] = true; });
+window.addEventListener('keyup', (e) => { input.keys[e.code] = false; });
+
+if (shotName && SHOT_NAMES.indexOf(shotName) >= 0) {
+  try { stageShot(shotName, game); } catch (e) { console.error(e); }
+}
+
+window.addEventListener('resize', () => { try { if (view.onResize) view.onResize(); } catch (e) {} });
+
+let last = performance.now();
+let frames = 0;
+let stopped = false;
+
+function loop(now) {
+  if (stopped) return;
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  const t = now / 1000;
+
+  const isShot = !!(shotName && SHOT_NAMES.indexOf(shotName) >= 0);
+
+  if (!isShot) {
+    if (game.state === 'play') {
+      try { player.update(dt, input); } catch (e) { console.error(e); }
+      try { game.update(dt); } catch (e) { console.error(e); }
+    } else if (game.state === 'title') {
+      try { game.update(dt); } catch (e) {}
     }
-    if (steps === 5) acc = 0;
-    render();
-  };
+  }
+
+  try { sky.update(dt, t); } catch (e) {}
+  try { creatures.update(dt); } catch (e) {}
+  try { view.update(dt); } catch (e) {}
+
+  if (isShot) {
+    frames++;
+    if (frames >= 4) {
+      stopped = true;
+      window.__shotReady = true;
+      return;
+    }
+  }
   requestAnimationFrame(loop);
 }
+
+requestAnimationFrame(loop);

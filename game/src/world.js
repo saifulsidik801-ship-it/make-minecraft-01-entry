@@ -1,43 +1,35 @@
-import { AIR, defOf } from './blocks.js';
-
 export class World {
-  constructor() {
-    this.cells = new Map();
-    this.version = 0;
+  constructor(sx, sy, sz) {
+    this.sx = sx; this.sy = sy; this.sz = sz;
+    this.data = new Uint8Array(sx * sy * sz);
   }
-  static key(x, y, z) {
-    return x + ',' + y + ',' + z;
-  }
-  entry(x, y, z) {
-    return this.cells.get(World.key(x, y, z));
+  index(x, y, z) { return (y * this.sz + z) * this.sx + x; }
+  inBounds(x, y, z) {
+    return x >= 0 && y >= 0 && z >= 0 && x < this.sx && y < this.sy && z < this.sz;
   }
   get(x, y, z) {
-    const c = this.entry(x, y, z);
-    return c ? c.id : AIR;
+    if (!this.inBounds(x, y, z)) return 0;
+    return this.data[this.index(x, y, z)];
   }
-  set(x, y, z, id, capDir = 1) {
-    const k = World.key(x, y, z);
-    const prev = this.cells.get(k);
-    const prevId = prev ? prev.id : AIR;
-    if (id === AIR) {
-      if (prev) this.cells.delete(k);
-    } else {
-      this.cells.set(k, { x, y, z, id, capDir });
+  set(x, y, z, id) {
+    if (!this.inBounds(x, y, z)) return false;
+    this.data[this.index(x, y, z)] = id & 255;
+    return true;
+  }
+  heightAt(x, z) {
+    if (x < 0 || z < 0 || x >= this.sx || z >= this.sz) return -1;
+    for (let y = this.sy - 1; y >= 0; y--) {
+      if (this.get(x, y, z) !== 0) return y;
     }
-    if (prevId !== id) this.version++;
-    return prevId;
+    return -1;
   }
-  isSolid(x, y, z) {
-    // AIR has no def solidity, so empty cells read as non-solid.
-    return !!defOf(this.get(x, y, z)).solid;
-  }
-  isAir(x, y, z) {
-    return !this.cells.has(World.key(x, y, z));
-  }
-  def(x, y, z) {
-    return defOf(this.get(x, y, z));
-  }
-  get size() {
-    return this.cells.size;
+  forEach(fn) {
+    for (let y = 0; y < this.sy; y++) {
+      for (let z = 0; z < this.sz; z++) {
+        for (let x = 0; x < this.sx; x++) {
+          fn(x, y, z, this.get(x, y, z));
+        }
+      }
+    }
   }
 }

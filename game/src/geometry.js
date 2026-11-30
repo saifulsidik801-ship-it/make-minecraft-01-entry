@@ -1,53 +1,69 @@
-// geometry.js — voxel geometry helpers for the world view.
-// The world is drawn with instanced meshes, so these are small shared
-// geometries: one unit cube for solid blocks, a thin cap slab for the coloured
-// top face of grass / roofs / blossom, and a crossed pair of quads for the
-// little flowers that grow on the grass.
+import { BLOCK_DEFS, B } from './blocks.js';
 
-import * as THREE from '../vendor/three.module.min.js';
+const FACES = [
+  { dir: [1,0,0], corners: [[1,0,0],[1,1,0],[1,1,1],[1,0,1]] },
+  { dir: [-1,0,0], corners: [[0,0,1],[0,1,1],[0,1,0],[0,0,0]] },
+  { dir: [0,1,0], corners: [[0,1,0],[0,1,1],[1,1,1],[1,1,0]] },
+  { dir: [0,-1,0], corners: [[0,0,1],[0,0,0],[1,0,0],[1,0,1]] },
+  { dir: [0,0,1], corners: [[1,0,1],[1,1,1],[0,1,1],[0,0,1]] },
+  { dir: [0,0,-1], corners: [[0,0,0],[0,1,0],[1,1,0],[1,0,0]] },
+];
 
-// Unit cube centred on the origin; the world view scales and positions it
-// per instance, so one geometry serves every solid block.
-export const CUBE = new THREE.BoxGeometry(1, 1, 1);
-
-// The cap is drawn as a separate thin instance sitting on the block's top
-// (or bottom, when the block hangs upside-down under an island). The world
-// view already scales it to 0.12 thick, so the geometry itself is a unit
-// cube inset by a hair (0.98) so the cap reads as a distinct top face
-// rather than a second skin over the whole block.
-export function capGeometry() {
-  return new THREE.BoxGeometry(0.98, 1, 0.98);
+function hexToRgb(hex) {
+  return [(hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255];
 }
 
-// Two crossed vertical quads, width w and height h, centred on the origin
-// with their base at y = 0. Used for flowerYellow / flowerWhite.
-export function crossGeometry(w = 0.92, h = 0.92) {
-  const geo = new THREE.BufferGeometry();
-  const hw = w / 2;
-  const positions = new Float32Array([
-    // quad A (facing +z)
-    -hw, 0, 0, hw, 0, 0, hw, h, 0,
-    -hw, 0, 0, hw, h, 0, -hw, h, 0,
-    // quad B (facing +x)
-    0, 0, -hw, 0, 0, hw, 0, h, hw,
-    0, 0, -hw, 0, h, hw, 0, h, -hw,
-  ]);
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  // A simple planar UV so a texture could be applied later; the colour
-  // comes from the instance colour today.
-  const uvs = new Float32Array([
-    0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1,
-    0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1,
-  ]);
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.computeVertexNormals();
-  return geo;
+export function faceColors(blockId, faceDir) {
+  const def = BLOCK_DEFS[blockId];
+  if (!def) return [1,1,1];
+  const hex = (faceDir && faceDir[1] === 1) ? def.top : def.side;
+  // faceDir may be array; +Y means second component 1
+  const isTop = Array.isArray(faceDir) && faceDir[0] === 0 && faceDir[1] === 1 && faceDir[2] === 0;
+  return hexToRgb(isTop ? def.top : def.side);
 }
 
-// A flat square lying in the XZ plane, for ground decals (petal drifts,
-// shadow blobs). Not used by the world view today, kept for the HUD/shots.
-export function flatGeometry(w = 1, d = 1) {
-  const geo = new THREE.PlaneGeometry(w, d);
-  geo.rotateX(-Math.PI / 2);
-  return geo;
+export function buildChunkMeshData(world, cx0, cz0, size) {
+  const positions = [];
+  const normals = [];
+  const colors = [];
+  const indices = [];
+  let vi = 0;
+  const sx = world.sx, sy = world.sy, sz = world.sz;
+
+  for (let x = cx0; x < cx0 + size; x++) {
+    for (let z = cz0; z < cz0 + size; z++) {
+      for (let y = 0; y < sy; y++) {
+        if (!world.inBounds(x, y, z)) continue;
+        const id = world.get(x, y, z);
+        if (id === 0) continue;
+        const def = BLOCK_DEFS[id];
+        if (!def) continue;
+        const isWater = id === B.WATER;
+        for (const f of FACES) {
+          const nx = x + f.dir[0], ny = y + f.dir[1], nz = z + f.dir[2];
+          // water: only top + side faces (not bottom) against air
+          if (isWater && f.dir[1] === -1) continue;
+          const nid = world.inBounds(nx, ny, nz) ? world.get(nx, ny, nz) : 0;
+          const ndef = nid === 0 ? null : BLOCK_DEFS[nid];
+          let render = false;
+          if (isWater) {
+            render = (nid === 0);
+          } else {
+            render = !(ndef && ndef.solid);
+          }
+          if (!render) continue;
+          const isTop = f.dir[1] === 1;
+          const col = hexToRgb(isTop ? def.top : def.side);
+          for (const c of f.corners) {
+            positions.push(x + c[0], y + c[1], z + c[2]);
+            normals.push(f.dir[0], f.dir[1], f.dir[2]);
+            colors.push(col[0], col[1], col[2]);
+          }
+          indices.push(vi, vi+1, vi+2, vi, vi+2, vi+3);
+          vi += 4;
+        }
+      }
+    }
+  }
+  return { positions, normals, colors, indices };
 }
